@@ -241,6 +241,7 @@ class ScrapeConfig:
     max_runtime_seconds: int = 240
     max_item_age_hours: int = 2
     max_price_gbp: float = 20.0
+    catalog_only: bool = False
 
 
 class VintedScraper:
@@ -547,7 +548,35 @@ class VintedScraper:
             "imageUrl": image_url,
         }
 
+    def _run_catalog_only(self, config: ScrapeConfig) -> List[Dict]:
+        """Newest-first catalogue pages only: no item pages, ages or freshness cut-off.
+
+        For callers that dedupe by listing id themselves (the monitoring SaaS).
+        """
+        criteria = define_criteria_query(order=[config.order])
+        listings: List[Dict] = []
+        seen = set()
+        for page in range(1, config.max_pages + 1):
+            self.stats["pages_scanned"] += 1
+            items = self._extract_embedded_items(build_search_url(config.query, criteria, page))
+            if not items:
+                if page == 1:
+                    raise RuntimeError("Vinted catalogue page had no listings data (blocked or changed markup)")
+                break
+            for raw_item in items:
+                record = self._record_from_embedded_item(raw_item)
+                if not record or record["listingId"] in seen:
+                    continue
+                seen.add(record["listingId"])
+                price_minor = record.get("priceMinor")
+                if price_minor is not None and price_minor / 100.0 > config.max_price_gbp:
+                    continue
+                listings.append(record)
+        return listings
+
     def run(self, config: ScrapeConfig) -> List[Dict]:
+        if config.catalog_only:
+            return self._run_catalog_only(config)
         criteria = define_criteria_query(
             order=[config.order],
             condition=["new with tags", "new without tags", "very good condition", "good condition"],
@@ -697,6 +726,7 @@ def scrape_vinted_listings_with_stats(
     strict_target_only: bool = True,
     target_terms: Optional[List[str]] = None,
     max_price_gbp: float = 20.0,
+    catalog_only: bool = False,
 ) -> Dict:
     scraper = VintedScraper(page_load_timeout_seconds=page_load_timeout_seconds)
     try:
@@ -709,6 +739,7 @@ def scrape_vinted_listings_with_stats(
             max_runtime_seconds=max_runtime_seconds,
             max_item_age_hours=max_item_age_hours,
             max_price_gbp=max_price_gbp,
+            catalog_only=catalog_only,
         )
         listings = scraper.run(config)
         return {"listings": listings, "stats": scraper.stats}

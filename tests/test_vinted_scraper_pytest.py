@@ -1,3 +1,4 @@
+import pytest
 from workers.vinted_scraper import _to_minor_gbp, build_search_url, define_criteria_query
 
 
@@ -149,3 +150,39 @@ def test_photo_url_handles_photo_shapes():
     assert _photo_url({"thumbnails": [{"url": "https://a/s.jpg"}, {"url": "https://a/l.jpg"}]}) == "https://a/l.jpg"
     assert _photo_url("https://a/3.jpg") == "https://a/3.jpg"
     assert _photo_url({}) is None and _photo_url(None) is None
+
+
+def _catalog_scraper(pages):
+    scraper = _vs.VintedScraper.__new__(_vs.VintedScraper)
+    scraper.driver = _FakeDriver(pages)
+    scraper.stats = {k: 0 for k in ["pages_scanned", "page_link_count", "listing_errors", "listing_pages_scraped", "listing_skipped_not_target", "listing_skipped_missing_published_at", "listing_skipped_stale_24h", "listing_skipped_over_price"]}
+    return scraper
+
+
+def _catalog_item(item_id, title):
+    product = dict(PRODUCT_ITEM["productItem"], id=item_id, title=title, url=f"/items/{item_id}-x")
+    return {"id": item_id, "productItem": product}
+
+
+def test_catalog_only_returns_every_listing_without_opening_item_pages(monkeypatch):
+    monkeypatch.setattr(_vs, "_stale_id_floor", 10_000)
+    monkeypatch.setattr(_vs, "_item_pages_blocked", True)
+    scraper = _catalog_scraper({
+        "page=1": _escaped_catalog_html([_catalog_item(300, "North Face fleece"), _catalog_item(200, "Old jumper")]),
+        "page=2": _escaped_catalog_html([_catalog_item(150, "Another fleece")]),
+    })
+    config = _vs.ScrapeConfig(query="fleece", max_pages=2, strict_target_only=False, max_price_gbp=float("inf"), catalog_only=True)
+
+    listings = scraper.run(config)
+
+    assert [l["listingId"] for l in listings] == ["300", "200", "150"]
+    assert not any("/items/" in url for url in scraper.driver.visited)
+    assert not any("status" in url for url in scraper.driver.visited)
+    assert "order=newest_first" in scraper.driver.visited[0]
+
+
+def test_catalog_only_fails_loudly_when_the_page_has_no_listings_data():
+    scraper = _catalog_scraper({"page=1": "<html>blocked</html>"})
+    config = _vs.ScrapeConfig(query="fleece", max_pages=1, strict_target_only=False, catalog_only=True)
+    with pytest.raises(RuntimeError, match="no listings data"):
+        scraper.run(config)

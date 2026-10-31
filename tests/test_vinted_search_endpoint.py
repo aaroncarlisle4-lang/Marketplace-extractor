@@ -67,6 +67,7 @@ def test_searches_without_the_personal_watchlist_filters(client, monkeypatch):
     assert calls[0]["max_pages"] == 2
     assert calls[0]["strict_target_only"] is False
     assert calls[0]["max_price_gbp"] == float("inf")
+    assert calls[0]["catalog_only"] is True
 
 
 def test_rejects_bad_input_before_scraping(client, monkeypatch):

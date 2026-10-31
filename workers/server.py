@@ -125,6 +125,7 @@ def vinted_search(
             strict_target_only=False,
             max_price_gbp=float("inf"),
             max_item_age_hours=24,
+            catalog_only=True,
         )
     except Exception as e:
         logger.exception("Vinted search failed: %s", e)
