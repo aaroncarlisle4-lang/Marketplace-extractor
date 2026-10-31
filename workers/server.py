@@ -70,6 +70,10 @@ def run_vinted_cycle():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if os.getenv("SEARCH_ONLY") == "1":
+        logger.info("Search-only mode: personal Vinted jobs are off")
+        yield
+        return
     interval = int(os.getenv("VINTED_INTERVAL_MINUTES", "10"))
     scheduler = BackgroundScheduler()
     scheduler.add_job(

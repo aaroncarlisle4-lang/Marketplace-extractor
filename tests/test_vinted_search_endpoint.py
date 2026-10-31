@@ -83,3 +83,12 @@ def test_reports_scraper_failure_as_bad_gateway(client, monkeypatch):
     monkeypatch.setattr(server, "scrape_vinted_listings_with_stats", broken)
     response = client.get("/v1/vinted/search", params={"query": "x"}, headers={"x-api-key": "secret"})
     assert response.status_code == 502
+
+
+def test_search_only_mode_starts_no_personal_jobs(monkeypatch):
+    monkeypatch.setenv("SEARCH_ONLY", "1")
+    started = []
+    monkeypatch.setattr(server.BackgroundScheduler, "start", lambda self: started.append(self))
+    with TestClient(server.app) as client:
+        assert client.get("/health").status_code == 200
+    assert started == []
