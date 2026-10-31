@@ -1,3 +1,4 @@
+import hmac
 import logging
 import os
 import subprocess
@@ -7,7 +8,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, Query
+
+from vinted_scraper import scrape_vinted_listings_with_stats
 
 logger = logging.getLogger("scraper-service")
 logging.basicConfig(
@@ -95,3 +98,33 @@ def health():
         "last_vinted": _last_run["vinted"],
         "vinted_error": _last_run["vinted_error"],
     }
+
+
+_SEARCH_FIELDS = ("listingId", "title", "priceMinor", "currency", "url", "imageUrl", "publishedAt")
+
+
+@app.get("/v1/vinted/search")
+def vinted_search(
+    query: str = Query(min_length=1, max_length=200),
+    max_pages: int = Query(1, ge=1, le=5),
+    x_api_key: str = Header(""),
+):
+    expected = os.getenv("SERVICE_API_KEY", "")
+    if not expected or not hmac.compare_digest(x_api_key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="A valid x-api-key is required.")
+    if not _scraper_lock.acquire(timeout=_SUBPROCESS_TIMEOUT):
+        raise HTTPException(status_code=503, detail="Scraper busy")
+    try:
+        result = scrape_vinted_listings_with_stats(
+            query=query,
+            max_pages=max_pages,
+            strict_target_only=False,
+            max_price_gbp=float("inf"),
+            max_item_age_hours=24,
+        )
+    except Exception as e:
+        logger.exception("Vinted search failed: %s", e)
+        raise HTTPException(status_code=502, detail="Vinted scrape failed") from e
+    finally:
+        _scraper_lock.release()
+    return {"listings": [{key: item.get(key) for key in _SEARCH_FIELDS} for item in result["listings"]]}
