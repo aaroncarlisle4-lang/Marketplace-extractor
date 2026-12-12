@@ -376,6 +376,11 @@ def send_alert(token: str, chat_id: str, listing: Dict[str, Any], match: Dict[st
     text alert is still sent so a listing is never silently dropped).
     """
     caption = format_alert(listing, match)
+    markup = (
+        {"reply_markup": json.dumps({"inline_keyboard": [[{"text": "📝 Make Vinted draft", "callback_data": f"draft:{listing['listingId']}"}]]})}
+        if listing["source"].startswith("vinted")
+        else {}
+    )
     image_url = listing.get("imageUrl") or find_page_image(listing["url"])
     if image_url:
         try:
@@ -383,7 +388,7 @@ def send_alert(token: str, chat_id: str, listing: Dict[str, Any], match: Dict[st
             _telegram(
                 token,
                 "sendPhoto",
-                data={"chat_id": chat_id, "caption": caption[:TELEGRAM_CAPTION_LIMIT]},
+                data={"chat_id": chat_id, "caption": caption[:TELEGRAM_CAPTION_LIMIT], **markup},
                 files={"photo": ("listing.jpg" if mime == "image/jpeg" else "listing.png", data, mime)},
             )
             return "photo"
@@ -393,7 +398,7 @@ def send_alert(token: str, chat_id: str, listing: Dict[str, Any], match: Dict[st
             _telegram(
                 token,
                 "sendPhoto",
-                json={"chat_id": chat_id, "photo": image_url, "caption": caption[:TELEGRAM_CAPTION_LIMIT]},
+                json={"chat_id": chat_id, "photo": image_url, "caption": caption[:TELEGRAM_CAPTION_LIMIT], **markup},
             )
             return "photo"
         except Exception as err:  # noqa: BLE001
@@ -401,7 +406,7 @@ def send_alert(token: str, chat_id: str, listing: Dict[str, Any], match: Dict[st
     _telegram(
         token,
         "sendMessage",
-        json={"chat_id": chat_id, "text": f"{caption}\n(no image available)", "disable_web_page_preview": False},
+        json={"chat_id": chat_id, "text": f"{caption}\n(no image available)", "disable_web_page_preview": False, **markup},
     )
     return "text"
 

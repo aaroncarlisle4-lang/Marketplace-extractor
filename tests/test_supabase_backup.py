@@ -217,6 +217,13 @@ class TestNotify:
         assert row["status"] == "sent" and row["sent_at"]
         assert ("vinted_uk", "2") in fake.tables["listings"]
 
+    def test_vinted_alert_has_make_draft_button(self, backend):
+        _, telegram = backend
+        run([vinted_listing("1", imageUrl="https://img.example/1.jpg")])
+        [(_, payload)] = telegram.calls
+        markup = json.loads(payload["reply_markup"])
+        assert markup["inline_keyboard"][0][0]["callback_data"] == "draft:1"
+
     def test_never_alerts_same_listing_twice(self, backend):
         _, telegram = backend
         listing = vinted_listing("1", imageUrl="https://img.example/1.jpg")
