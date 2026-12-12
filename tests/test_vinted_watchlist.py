@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'workers'))
-from vinted_watchlist import handle_message, screen_watch
+from vinted_watchlist import handle_callback, handle_message, screen_watch
 
 
 class WatchlistTests(unittest.TestCase):
@@ -106,3 +106,28 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn('patagonia r1', responses[1])
         self.assertIn('patagonia r2', responses[1])
         self.assertEqual(scrape.call_count, 2)
+
+
+class DraftButtonTests(unittest.TestCase):
+    def test_tap_makes_draft_from_the_listing_and_reports_it(self):
+        seen = []
+        def make(url):
+            seen.append(url)
+            return {"edit_url": "https://www.vinted.co.uk/items/9/edit", "title": "Patagonia fleece",
+                    "photos": 5, "of_photos": 5, "size_set": True, "condition_set": True}
+        reply = handle_callback("draft:123", make)
+        self.assertEqual(seen, ["https://www.vinted.co.uk/items/123"])
+        self.assertIn("Patagonia fleece", reply)
+        self.assertIn("https://www.vinted.co.uk/items/9/edit", reply)
+
+    def test_missing_details_are_named_so_they_can_be_set(self):
+        reply = handle_callback("draft:5", lambda url: {"edit_url": "u", "title": "t", "photos": 3,
+                                                       "of_photos": 4, "size_set": False, "condition_set": True})
+        self.assertIn("size", reply.lower())
+        self.assertIn("3 of 4 photos", reply)
+
+    def test_failure_is_reported_and_unknown_buttons_ignored(self):
+        def boom(url):
+            raise RuntimeError("session expired")
+        self.assertIn("session expired", handle_callback("draft:7", boom))
+        self.assertIsNone(handle_callback("other:1", boom))

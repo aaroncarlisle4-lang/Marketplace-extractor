@@ -53,6 +53,41 @@ def handle_message(state, text):
     return 'Use Add item, Watch list or Remove item.'
 
 
+def handle_callback(data, make_draft):
+    if not isinstance(data, str) or not re.fullmatch(r'draft:\d+', data):
+        return None
+    try:
+        r = make_draft(f"https://www.vinted.co.uk/items/{data.split(':', 1)[1]}")
+    except Exception as err:  # noqa: BLE001
+        return f"Draft failed: {str(err)[:200]}"
+    todo = [name for name, ok in (('size', r.get('size_set')), ('condition', r.get('condition_set'))) if not ok]
+    return '\n'.join([f"Draft saved: {r['title']}", f"{r['photos']} of {r['of_photos']} photos copied",
+                      *([f"Please set: {', '.join(todo)}"] if todo else []), 'Set your price, then Upload:', r['edit_url']])
+
+
+def request_draft(url):
+    response = requests.post('http://127.0.0.1:7070/draft', json={'url': url}, timeout=240)
+    body = response.json()
+    if not response.ok:
+        raise RuntimeError(body.get('error') or f'seller service {response.status_code}')
+    return body
+
+
+def _draft_in_background(base, chat_id, data):
+    import threading
+
+    def work():
+        try:
+            print(f'draft button: {data}', flush=True)
+            reply = handle_callback(data, request_draft)
+            if reply:
+                sent = requests.post(base + 'sendMessage', json={'chat_id': chat_id, 'text': reply}, timeout=15)
+                print(f'draft reply sent: {sent.status_code}', flush=True)
+        except Exception as err:  # noqa: BLE001
+            print(f'draft button failed: {err!r}', flush=True)
+    threading.Thread(target=work, daemon=True).start()
+
+
 def screen_watch(listing, watch, now_ms):
     from supabase_backup import _age_minutes, _freshness
     blob = ' '.join(str(listing.get(k) or '') for k in ['title', 'brand', 'description']).casefold()
@@ -80,10 +115,19 @@ def poll_updates(client, state):
     if not token or not chat_id:
         return
     base = f'https://api.telegram.org/bot{token}/'
-    response = requests.post(base + 'getUpdates', json={'offset': state['offset'], 'timeout': 0, 'allowed_updates': ['message']}, timeout=15)
+    response = requests.post(base + 'getUpdates', json={'offset': state['offset'], 'timeout': 0, 'allowed_updates': ['message', 'callback_query']}, timeout=15)
     if not response.ok or not response.json().get('ok'):
         raise RuntimeError('Telegram watch-list polling failed; check bot token and ensure no webhook is configured')
     for update in response.json()['result']:
+        callback = update.get('callback_query')
+        if callback:
+            print(f"callback from chat {callback.get('message', {}).get('chat', {}).get('id')}: {callback.get('data')}", flush=True)
+            state['offset'] = update['update_id'] + 1
+            client.update(TABLE, {'id': 'eq.1'}, {'state': state})
+            if str(callback.get('message', {}).get('chat', {}).get('id')) == str(chat_id):
+                requests.post(base + 'answerCallbackQuery', json={'callback_query_id': callback['id'], 'text': 'Making the draft… about a minute'}, timeout=15)
+                _draft_in_background(base, chat_id, callback.get('data'))
+            continue
         message = update.get('message', {})
         text = message.get('text')
         allowed = str(message.get('chat', {}).get('id')) == str(chat_id)

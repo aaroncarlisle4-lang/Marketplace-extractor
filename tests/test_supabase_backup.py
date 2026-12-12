@@ -58,6 +58,10 @@ class TestScreening:
             "condition_not_allowed",
         }
 
+    def test_missing_condition_is_allowed_because_search_already_filters_it(self):
+        m = screen(vinted_listing(condition=None))
+        assert m["isMatch"] and m["eligibleForNotify"]
+
     def test_older_than_hour_is_match_but_not_eligible(self):
         m = screen(vinted_listing(minutes_old=90))
         assert m["isMatch"] and not m["eligibleForNotify"]
@@ -212,6 +216,13 @@ class TestNotify:
         row = fake.tables["notifications"][("vinted_uk:1",)]
         assert row["status"] == "sent" and row["sent_at"]
         assert ("vinted_uk", "2") in fake.tables["listings"]
+
+    def test_vinted_alert_has_make_draft_button(self, backend):
+        _, telegram = backend
+        run([vinted_listing("1", imageUrl="https://img.example/1.jpg")])
+        [(_, payload)] = telegram.calls
+        markup = json.loads(payload["reply_markup"])
+        assert markup["inline_keyboard"][0][0]["callback_data"] == "draft:1"
 
     def test_never_alerts_same_listing_twice(self, backend):
         _, telegram = backend
