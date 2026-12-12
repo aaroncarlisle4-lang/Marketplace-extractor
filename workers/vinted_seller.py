@@ -201,7 +201,7 @@ def sign_in() -> bool:
         driver.switch_to.window(driver.window_handles[0])
         driver.get("https://www.vinted.co.uk/member/login/email?ref_url=%2F")
         _pause(5, 7)
-        for consent in driver.find_elements(By.CSS_SELECTOR, "#onetrust-accept-btn-handler"):
+        for consent in driver.find_elements(By.CSS_SELECTOR, "#onetrust-reject-all-handler"):
             if consent.is_displayed():
                 consent.click()
                 _pause()
