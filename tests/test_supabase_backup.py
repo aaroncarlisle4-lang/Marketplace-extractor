@@ -58,6 +58,10 @@ class TestScreening:
             "condition_not_allowed",
         }
 
+    def test_missing_condition_is_allowed_because_search_already_filters_it(self):
+        m = screen(vinted_listing(condition=None))
+        assert m["isMatch"] and m["eligibleForNotify"]
+
     def test_older_than_hour_is_match_but_not_eligible(self):
         m = screen(vinted_listing(minutes_old=90))
         assert m["isMatch"] and not m["eligibleForNotify"]

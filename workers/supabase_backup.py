@@ -132,7 +132,8 @@ def _screen_vinted(listing: Dict[str, Any], now_ms: int) -> Dict[str, Any]:
     if not category_ok:
         reasons.append("category_not_allowed")
 
-    condition_ok = _includes_any(listing.get("condition"), ALLOWED_CONDITION_PATTERNS)
+    # The search URL already restricts Vinted to allowed statuses; cards no longer always carry a condition.
+    condition_ok = not listing.get("condition") or _includes_any(listing.get("condition"), ALLOWED_CONDITION_PATTERNS)
     if not condition_ok:
         reasons.append("condition_not_allowed")
 
