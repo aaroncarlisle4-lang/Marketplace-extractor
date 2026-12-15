@@ -161,13 +161,15 @@ def _fill(tab, *, search_title, get_text, price, condition, photo_paths, departm
 
     if price:
         tab.set_input("price", price)
+    # The specifics AI runs while the rewrite finishes and the text is typed.
+    picks = _start_specifics(tab, department, choose_specifics)
 
     title, description = get_text()
     lap("ai text ready")
     tab.set_input("title", title[:80])
     description_set = _type_description(tab, description)
     lap("text saved")
-    guessed = _fill_specifics(tab, department, choose_specifics)
+    guessed = _apply_specifics(tab, picks)
     lap("specifics set")
     # Photos last: eBay's later text saves dropped photos added before them.
     uploaded = _add_photos(tab, photo_paths)
@@ -192,9 +194,22 @@ def _menu(field):
             "box = box.parentElement; return box; })()")
 
 
+def _until(tab, js, seconds):
+    """Poll instead of fixed pauses: go on as soon as the page shows it is ready."""
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if tab.eval(js):
+                return True
+        except RuntimeError:  # the menu is not on the page yet
+            pass
+        time.sleep(0.25)
+    return False
+
+
 def _open(tab, field):
     tab.click(_SPECIFIC.format(field))
-    time.sleep(1.5)
+    _until(tab, f"!!{_menu(field)}?.querySelector('[role=menuitemradio],[role=menuitemcheckbox]')", 3)
 
 
 def _options(tab, field):
@@ -210,32 +225,45 @@ def _set_specific(tab, field, value):
     _open(tab, field)
     tab.eval(f"{_menu(field)}.querySelector('input[name^=\"search-box-attributes\"]').focus()")
     tab.send("Input.insertText", text=value)
-    time.sleep(1.5)
     wanted = json.dumps(value.casefold())
+    _until(tab, f"""[...{_menu(field)}.querySelectorAll('[role=menuitemradio],[role=menuitemcheckbox],button')].some(e => e.offsetParent
+      && e.innerText.split('\\n')[0].trim().toLowerCase() === {wanted})""", 3)
     tab.eval(f"""(() => {{ const box = {_menu(field)};
       const hit = [...box.querySelectorAll('[role=menuitemradio],[role=menuitemcheckbox]')].find(e => e.offsetParent && e.innerText.split('\\n')[0].trim().toLowerCase() === {wanted})
         || [...box.querySelectorAll('button')].find(e => e.offsetParent && e.innerText.trim().toLowerCase() === {wanted});
       hit?.click(); }})()""")
-    time.sleep(2)
+    _until(tab, f"{_SPECIFIC.format(field)}.innerText.trim() === {json.dumps(value)}", 4)
     tab.eval("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); document.body.click()")  # multi-select menus stay open
-    time.sleep(1)
+    time.sleep(0.4)
     return tab.eval(f"{_SPECIFIC.format(field)}.innerText.trim()") == value
 
 
-def _fill_specifics(tab, department, choose_specifics):
-    """Department from Vinted; eBay's empty required specifics picked by AI from eBay's own options. Returns what was guessed."""
+def _start_specifics(tab, department, choose_specifics):
+    """Department from Vinted now; start choosing eBay's empty required specifics in the background. Returns a future."""
+    from concurrent.futures import Future, ThreadPoolExecutor
+
     if department and tab.eval(f"!!{_SPECIFIC.format('Department')}") and tab.eval(f"{_SPECIFIC.format('Department')}.innerText.trim()") != department:
         _set_specific(tab, "Department", department)
     empty = tab.eval(_EMPTY_REQUIRED)
-    if not empty or not choose_specifics:
-        return {}
-    fields = {name: options for name in empty if (options := _options(tab, name))}
+    fields = {name: options for name in empty if (options := _options(tab, name))} if empty and choose_specifics else {}
+    if not fields:
+        done = Future()
+        done.set_result({})
+        return done
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(choose_specifics, fields)
+    pool.shutdown(wait=False)
+    return future
+
+
+def _apply_specifics(tab, picks):
+    """Set what was chosen; returns what was guessed (the reply asks the owner to check those)."""
     try:
-        picks = choose_specifics(fields)
+        chosen = picks.result(timeout=120)
     except Exception as e:  # the draft is still worth keeping; the reply lists what is missing
         print(f"ebay specifics AI failed: {e!r}", flush=True)
         return {}
-    return {field: value for field, value in picks.items() if _set_specific(tab, field, value)}
+    return {field: value for field, value in chosen.items() if _set_specific(tab, field, value)}
 
 
 def _type_description(tab, description):
@@ -251,10 +279,12 @@ def _type_description(tab, description):
             tab.send("Input.insertText", text=line)  # a real input event, so the page saves the text
         time.sleep(1)
         tab.eval("document.querySelector('input[name=title]').focus(); document.querySelector('input[name=title]').blur()")
-        time.sleep(6)  # eBay saves the description after the editor loses focus
-        saved = tab.eval("document.querySelector('textarea[name=description]').value") or ""
-        if lines[0][:30] in saved:
-            return True
+        # eBay saves the description after the editor loses focus: go on as soon as it has.
+        end = time.time() + 8
+        while time.time() < end:
+            time.sleep(0.5)
+            if lines[0][:30] in (tab.eval("document.querySelector('textarea[name=description]').value") or ""):
+                return True
     tab.snapshot()
     return False  # the draft is still worth keeping; the reply asks for the description
 

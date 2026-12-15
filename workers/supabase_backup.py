@@ -377,7 +377,7 @@ def send_alert(token: str, chat_id: str, listing: Dict[str, Any], match: Dict[st
     """
     caption = format_alert(listing, match)
     markup = (
-        {"reply_markup": json.dumps({"inline_keyboard": [[{"text": "📝 Make Vinted draft", "callback_data": f"draft:{listing['listingId']}"}, {"text": "🛒 Make eBay draft", "callback_data": f"ebay:{listing['listingId']}"}]]})}
+        {"reply_markup": json.dumps({"inline_keyboard": [[{"text": "📝 Make Vinted draft", "callback_data": f"draft:{listing['listingId']}"}, {"text": "🔁 Resell on eBay", "callback_data": f"ebay:{listing['listingId']}"}]]})}
         if listing["source"].startswith("vinted")
         else {}
     )
