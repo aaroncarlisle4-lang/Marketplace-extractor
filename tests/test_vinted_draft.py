@@ -30,7 +30,8 @@ def item_page(**overrides):
     sold = overrides.get("sold", False)
     ld = {"@type": "Product", "name": overrides.get("title", "Patagonia Retro X Vest"),
           "description": overrides.get("description", "Very nice\nSize: L")}
-    data = flight({"breadcrumbs": {"catalog_id": overrides.get("catalog_id", "2553"), "item_id": "11"},
+    path = [{"title": t, "url": "/catalog/1"} for t in overrides.get("category_path", ["Men", "Clothing", "Jackets"])]
+    data = flight({"breadcrumbs": {"breadcrumbs": path, "catalog_id": overrides.get("catalog_id", "2553"), "item_id": "11"},
                    "gallery": {"item_id": "11", "is_closed": sold, "photos": photos},
                    **({"details": {"description": ld["description"]}} if sold else {}),
                    "attributes": attributes,
@@ -56,6 +57,7 @@ class TestParseItemPage:
             "photo_urls": ["https://images1.vinted.net/t/p1/f800/a.webp",
                            "https://images1.vinted.net/t/p2/f800/b.webp"],
             "price": "45",
+            "category_path": ["Men", "Clothing", "Jackets"],
         }
 
     def test_missing_optional_details_are_none(self):

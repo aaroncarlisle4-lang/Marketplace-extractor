@@ -224,6 +224,21 @@ class TestNotify:
         markup = json.loads(payload["reply_markup"])
         assert markup["inline_keyboard"][0][0]["callback_data"] == "draft:1"
 
+    def test_vinted_alert_also_has_make_ebay_draft_button(self, backend):
+        _, telegram = backend
+        run([vinted_listing("1", imageUrl="https://img.example/1.jpg")])
+        [(_, payload)] = telegram.calls
+        buttons = json.loads(payload["reply_markup"])["inline_keyboard"][0]
+        assert [b["callback_data"] for b in buttons] == ["draft:1", "ebay:1"]
+        assert "eBay" in buttons[1]["text"]
+
+    def test_vinted_alert_has_a_resell_on_ebay_button_on_its_own_row(self, backend):
+        _, telegram = backend
+        run([vinted_listing("1", imageUrl="https://img.example/1.jpg")])
+        [(_, payload)] = telegram.calls
+        [resell] = json.loads(payload["reply_markup"])["inline_keyboard"][1]
+        assert resell["callback_data"] == "resell:1" and "Resell" in resell["text"]
+
     def test_never_alerts_same_listing_twice(self, backend):
         _, telegram = backend
         listing = vinted_listing("1", imageUrl="https://img.example/1.jpg")

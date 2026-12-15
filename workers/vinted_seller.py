@@ -3,8 +3,10 @@
 Runs as a tiny HTTP service on 127.0.0.1:7070 inside the seller container: POST /draft {"url": ...}.
 """
 import json
+import os
 import random
 import re
+import sys
 import threading
 import time
 import uuid
@@ -91,24 +93,57 @@ def _jpeg_base64(image_url: str) -> str:
     return base64.b64encode(out.getvalue()).decode()
 
 
-def _complete(prompt: str) -> str:
+def _fetch_all(urls, fetch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(fetch, urls))
+
+
+def _complete(prompt: str, post=None, limit=60) -> str:
     import os
+
+    from concurrent.futures import ThreadPoolExecutor
 
     import requests
 
+    post = post or requests.post
     last = None
     # Free first (a low-stakes task); paid DeepSeek only as backup; no credit at all keeps the original text.
-    for model in ("google/gemma-4-31b-it:free", "openrouter/free", "deepseek/deepseek-v3.2"):
+    # Nemotron free models answered in 2-4 s on 2026-12-15 while Gemma/GLM free returned 429.
+    for model in ("nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3.5-lightning:free", "openrouter/free",
+                  "deepseek/deepseek-v3.2"):
         try:
-            r = requests.post("https://openrouter.ai/api/v1/chat/completions", timeout=60,
-                              headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
-                              json={"model": model, "temperature": 0.8, "messages": [{"role": "user", "content": prompt}]})
+            # A wall-clock limit per model: OpenRouter keeps slow free models' connections alive, so read timeouts never fire.
+            call = ThreadPoolExecutor(max_workers=1)
+            try:
+                r = call.submit(post, "https://openrouter.ai/api/v1/chat/completions", timeout=(10, limit),
+                                headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
+                                json={"model": model, "temperature": 0.8, "messages": [{"role": "user", "content": prompt}]}
+                                ).result(timeout=limit)
+            finally:
+                call.shutdown(wait=False)
             r.raise_for_status()
             return r.json()["choices"][0]["message"]["content"]
         except Exception as err:  # noqa: BLE001
             last = err
             print(f"rewrite with {model} failed: {err}", flush=True)
     raise RuntimeError(f"no model could rewrite: {last}")
+
+
+_rewrites = {}
+_rewriter = None
+
+
+def shared_rewrite(listing_url, item, rewrite):
+    """The AI rewrite runs once per item; the Vinted and eBay drafts reuse it."""
+    global _rewriter
+    from concurrent.futures import ThreadPoolExecutor
+
+    if listing_url not in _rewrites:
+        _rewriter = _rewriter or ThreadPoolExecutor(max_workers=2)
+        _rewrites[listing_url] = _rewriter.submit(rewrite, item)
+    return _rewrites[listing_url]
 
 
 def _pause(low=1.2, high=3.5):
@@ -124,21 +159,25 @@ def create_draft(listing_url: str) -> dict:
         # Opening the item like a person also lets Vinted's page renew the session tokens.
         driver.get(listing_url)
         _pause(3, 5)
-        item = rewrite_listing(parse_item_page(driver.page_source), _complete)
+        started = time.monotonic()
+        original = parse_item_page(driver.page_source)
+        rewritten = shared_rewrite(listing_url, original, lambda i: rewrite_listing(i, _complete))  # runs while photos upload
+        item = original
         attributes = _call(driver, "POST", f"{API}/item_upload/attributes",
                            {"attributes": [{"code": "category", "value": [item["catalog_id"]]}]})["attributes"]
         colours = _call(driver, "GET", f"{API}/item_upload/colors")["colors"]
         temp_uuid = str(uuid.uuid4())
         photo_ids = []
-        for image_url in item["photo_urls"][:20]:
-            _pause()
-            status, text = driver.execute_async_script(_UPLOAD_PHOTO, _jpeg_base64(image_url), temp_uuid, API)
+        for jpeg in _fetch_all(item["photo_urls"][:20], _jpeg_base64):
+            _pause(0.3, 0.8)
+            status, text = driver.execute_async_script(_UPLOAD_PHOTO, jpeg, temp_uuid, API)
             if status == 200:
                 photo_ids.append(json.loads(text)["id"])
             else:
                 print(f"photo upload failed: {status} {text[:200]}", flush=True)
         if not photo_ids:
             raise RuntimeError("no photos could be uploaded")
+        item = rewritten.result()
         draft = build_draft(item, sizes=_options(attributes, "size"), conditions=_options(attributes, "condition"),
                             colours=colours, photo_ids=photo_ids, temp_uuid=temp_uuid)
         _pause()
@@ -146,10 +185,83 @@ def create_draft(listing_url: str) -> dict:
                       {"draft": draft, "parcel": None, "upload_session_id": temp_uuid})
         draft_id = (saved.get("draft") or saved.get("item") or {}).get("id")
         driver.get("https://www.vinted.co.uk/")
+        print(f"draft {draft_id} made in {time.monotonic() - started:.0f} s", flush=True)
         return {"id": draft_id, "edit_url": f"https://www.vinted.co.uk/items/{draft_id}/edit",
                 "title": item["title"], "photos": len(photo_ids), "of_photos": len(item["photo_urls"]),
                 "size_set": any(a["code"] == "size" for a in draft["item_attributes"]),
                 "condition_set": any(a["code"] == "condition" for a in draft["item_attributes"])}
+
+
+_ebay_lock = threading.Lock()
+
+
+def _photo_file(image_url: str) -> str:
+    """Vinted's own file, unchanged: no quality loss, and smaller than a re-encoded JPEG (eBay uploads crawl over the phone)."""
+    import tempfile
+    from io import BytesIO
+
+    import requests
+    from PIL import Image
+
+    response = requests.get(image_url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+    response.raise_for_status()
+    kind = (Image.open(BytesIO(response.content)).format or "JPEG").lower()
+    with tempfile.NamedTemporaryFile(suffix=f".{kind}", delete=False) as out:
+        out.write(response.content)
+        return out.name
+
+
+def _choose_specifics(item, fields, keyword_specifics, pick_specifics, specifics_prompt):
+    """Words in the listing first; the AI only guesses what is still empty (30 s per model, then the reply asks the owner)."""
+    picks = keyword_specifics(item, fields)
+    rest = {name: options for name, options in fields.items() if name not in picks}
+    if rest:
+        try:
+            picks.update(pick_specifics(_complete(specifics_prompt(item, rest), limit=30), rest))
+        except Exception as err:  # noqa: BLE001
+            print(f"ebay specifics AI failed: {err}", flush=True)
+    return picks
+
+
+def create_ebay_draft(listing_url: str) -> dict:
+    """eBay draft from a Vinted listing: same parsed item and AI rewrite, eBay price and condition."""
+    import os
+
+    import ebay_lister
+    from ebay_draft import (ebay_condition, ebay_department, ebay_description, ebay_price, ebay_search_title,
+                            keyword_specifics, pick_specifics, specifics_prompt)
+
+    if not re.match(r"^https://www\.vinted\.co\.uk/items/\d+", listing_url):
+        raise ValueError("not a Vinted UK item link")
+    with _lock:
+        driver = _driver()
+        driver.switch_to.window(driver.window_handles[0])
+        driver.get(listing_url)
+        _pause(3, 5)
+        original = parse_item_page(driver.page_source)
+        driver.get("https://www.vinted.co.uk/")
+    started = time.monotonic()
+    rewritten = shared_rewrite(listing_url, original, lambda i: rewrite_listing(i, _complete))
+    paths = _fetch_all(original["photo_urls"][:24], _photo_file)
+    price = ebay_price(original["price"])
+
+    def text():
+        item = rewritten.result()
+        return item["title"], ebay_description(item["description"])
+
+    try:
+        with _ebay_lock:
+            department = ebay_department(original.get("category_path", []))
+            draft = ebay_lister.make_draft(search_title=ebay_search_title(original["title"], department), get_text=text,
+                                           price=price, condition=ebay_condition(original["condition"]), photo_paths=paths,
+                                           department=department,
+                                           choose_specifics=lambda fields: _choose_specifics(original, fields, keyword_specifics,
+                                                                                             pick_specifics, specifics_prompt))
+    finally:
+        for path in paths:
+            os.remove(path)
+    print(f"ebay draft {draft['id']} made in {time.monotonic() - started:.0f} s", flush=True)
+    return {**draft, "title": rewritten.result()["title"], "of_photos": len(original["photo_urls"]), "price": price}
 
 
 SIGNED_OUT_TEXT = ("Vinted drafts are signed out and signing back in failed. Check Tailscale is on "
@@ -253,14 +365,31 @@ def keep_session_alive(every_seconds=3600):
         time.sleep(every_seconds)
 
 
+_pairs_lock = threading.Lock()
+
+
+def _remember_pair(path, listing_url, result):
+    """Link the Vinted and eBay drafts of one source item so a sale on one takes the other down."""
+    try:
+        import listing_sync
+
+        with _pairs_lock:
+            listing_sync.save_pairs(listing_sync.remember(listing_sync.load_pairs(), path, listing_url, result))
+    except Exception as err:  # noqa: BLE001 - the draft itself was made; only the link is missing
+        print(f"could not link drafts for sync: {err}", flush=True)
+
+
 class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        if self.path != "/draft":
+        make = {"/draft": create_draft, "/ebay-draft": create_ebay_draft, "/resell-draft": create_ebay_draft}.get(self.path)
+        if not make:
             return self.send_error(404)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-            result, code = create_draft(body["url"]), 200
+            result, code = make(body["url"]), 200
+            _remember_pair(self.path, body["url"], result)
         except Exception as err:  # noqa: BLE001
+            print(f"{self.path} failed: {err!r}", flush=True)
             result, code = {"error": str(err)[:300]}, 500
         payload = json.dumps(result).encode()
         self.send_response(code)
@@ -271,4 +400,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=keep_session_alive, daemon=True).start()
+    if os.getenv("LISTING_SYNC") == "1":  # opt-in: watch paired listings (actions also need LISTING_SYNC_LIVE=1)
+        import listing_sync
+        threading.Thread(target=listing_sync.sync_forever, args=(sys.modules[__name__],), daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", 7070), _Handler).serve_forever()

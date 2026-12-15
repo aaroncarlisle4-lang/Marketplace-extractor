@@ -55,6 +55,8 @@ def parse_item_page(html: str) -> Dict[str, Any]:
         "colours": [c.strip() for c in colours.split(",")] if colours else [],
         "photo_urls": [u for u in map(_photo_url, photos) if u],
         "price": price.group(1) if price else None,
+        "category_path": next(([c.get("title") for c in b] for b in _objects_at(text, '"breadcrumbs":[', len('"breadcrumbs":'))
+                              if b and isinstance(b[0], dict) and "title" in b[0]), []),
     }
 
 

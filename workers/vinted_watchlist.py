@@ -53,9 +53,22 @@ def handle_message(state, text):
     return 'Use Add item, Watch list or Remove item.'
 
 
-def handle_callback(data, make_draft):
-    if not isinstance(data, str) or not re.fullmatch(r'draft:\d+', data):
+def handle_callback(data, make_draft, make_ebay_draft=None, make_resell=None):
+    if not isinstance(data, str) or not re.fullmatch(r'(draft|ebay|resell):\d+', data):
         return None
+    kind, item_id = data.split(':', 1)
+    if kind in ('ebay', 'resell'):
+        try:
+            r = (make_resell if kind == 'resell' else make_ebay_draft)(f"https://www.vinted.co.uk/items/{item_id}")
+        except Exception as err:  # noqa: BLE001
+            return f"eBay draft failed: {str(err)[:200]}"
+        return '\n'.join([f"eBay draft saved: {r['title']}", f"{r['photos']} of {r['of_photos']} photos copied",
+                          f"Price £{r['price']} (Vinted + 15%)" if r.get('price') else 'Please set a price',
+                          *([] if r.get('description_set', True) else ['Please add the description']),
+                          *([f"Filled in: {', '.join(f'{k} {v}' for k, v in r['guessed'].items())} (check them)"] if r.get('guessed') else []),
+                          *([f"Please set: {', '.join(r['missing'])}"] if r.get('missing') else []),
+                          'Check postage, then List it:', r['edit_url'],
+                          *(['Watching the Vinted original: if it sells or goes, the eBay listing is ended.'] if kind == 'resell' else [])])
     try:
         r = make_draft(f"https://www.vinted.co.uk/items/{data.split(':', 1)[1]}")
     except Exception as err:  # noqa: BLE001
@@ -65,27 +78,39 @@ def handle_callback(data, make_draft):
                       *([f"Please set: {', '.join(todo)}"] if todo else []), 'Set your price, then Upload:', r['edit_url']])
 
 
-def request_draft(url):
-    response = requests.post('http://127.0.0.1:7070/draft', json={'url': url}, timeout=240)
+def request_draft(url, path='/draft'):
+    response = requests.post(f'http://127.0.0.1:7070{path}', json={'url': url}, timeout=600)
     body = response.json()
     if not response.ok:
         raise RuntimeError(body.get('error') or f'seller service {response.status_code}')
     return body
 
 
+_drafting = set()
+
+
 def _draft_in_background(base, chat_id, data):
     import threading
+
+    if data in _drafting:
+        return None  # a repeat tap would queue a duplicate draft behind the first
+    _drafting.add(data)
 
     def work():
         try:
             print(f'draft button: {data}', flush=True)
-            reply = handle_callback(data, request_draft)
+            reply = handle_callback(data, request_draft, lambda url: request_draft(url, '/ebay-draft'),
+                                   lambda url: request_draft(url, '/resell-draft'))
             if reply:
                 sent = requests.post(base + 'sendMessage', json={'chat_id': chat_id, 'text': reply}, timeout=15)
                 print(f'draft reply sent: {sent.status_code}', flush=True)
         except Exception as err:  # noqa: BLE001
             print(f'draft button failed: {err!r}', flush=True)
-    threading.Thread(target=work, daemon=True).start()
+        finally:
+            _drafting.discard(data)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
 
 
 def screen_watch(listing, watch, now_ms):
