@@ -144,6 +144,7 @@ class DraftButtonTests(unittest.TestCase):
         self.assertIn("4 of 5 photos", reply)
         self.assertIn("£23.00", reply)
         self.assertIn("https://www.ebay.co.uk/lstng?draftId=77", reply)
+        self.assertIn("Watching the Vinted original", reply)
 
     def test_ebay_reply_names_ai_picked_and_still_missing_details(self):
         draft = {"title": "Fleece", "photos": 1, "of_photos": 1, "price": "23.00", "edit_url": "u",

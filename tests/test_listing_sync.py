@@ -1,3 +1,4 @@
+import pytest
 import sys
 from pathlib import Path
 
@@ -74,7 +75,7 @@ def test_ebay_rows_match_by_custom_label_or_title_but_never_another_item():
 
 
 def test_a_title_shared_by_two_open_pairs_is_not_enough_to_act_on():
-    pairs = {**paired(), "666": {**paired()["555"], "sku": "V666", "vinted_id": 9002}}
+    pairs = {**paired(), "666": {**paired()["555"], "sku": "V666", "vinted_id": 9002, "ebay_draft_id": "78"}}
     assert ebay_rows_for(pairs["555"], [ebay(text="Patagonia fleece M\n£46")], pairs) == []
 
 
@@ -227,3 +228,36 @@ def test_heartbeat_is_sent_once_a_day_from_nine():
     assert heartbeat_due(datetime(2026, 12, 16, 9, 0), None)
     assert not heartbeat_due(datetime(2026, 12, 16, 15, 0), "2026-12-16")
     assert heartbeat_due(datetime(2026, 12, 17, 9, 5), "2026-12-16")
+
+
+def test_every_ebay_draft_from_an_alert_also_watches_its_vinted_original():
+    pairs = remember({}, "/ebay-draft", URL, {"id": "77", "title": "Patagonia fleece M"})
+    assert pairs["r555"] == {"kind": "resell", "parent_url": URL, "ebay_draft_id": "77",
+                             "ebay_title": "Patagonia fleece M", "sku": "V555"}
+
+
+def test_two_watches_on_the_same_ebay_draft_still_match_it_by_title():
+    pairs = paired()
+    pairs = remember(pairs, "/ebay-draft", URL, {"id": "77", "title": "Patagonia fleece M"})
+    row = ebay("198870951881", "Patagonia fleece M\n£46.00")
+    assert ebay_rows_for(pairs["r555"], [row], pairs) == [row]
+    assert ebay_rows_for(pairs["555"], [row], pairs) == [row]
+
+
+def test_vinted_originals_are_only_checked_once_their_ebay_copy_is_live(monkeypatch, tmp_path):
+    import listing_sync
+
+    asked = []
+    monkeypatch.setattr(listing_sync, "_parent_states", lambda seller, pairs: asked.append(sorted(pairs)) or {})
+    listing_sync.save_pairs({**resold(), **remember({}, "/resell-draft", URL, {"id": "99", "title": "Unlisted draft"})},
+                            str(tmp_path / "pairs.json"))
+    run_sync(monkeypatch, tmp_path, True, [], active=[ebay(text="North Face jacket L")])
+    assert asked == [["r777"]]
+
+
+def test_no_vinted_page_is_opened_while_no_ebay_copy_is_live(monkeypatch, tmp_path):
+    import listing_sync
+
+    monkeypatch.setattr(listing_sync, "_parent_states", lambda seller, pairs: pytest.fail("Vinted page opened"))
+    listing_sync.save_pairs(resold(), str(tmp_path / "pairs.json"))
+    assert run_sync(monkeypatch, tmp_path, True, [])[0] == []

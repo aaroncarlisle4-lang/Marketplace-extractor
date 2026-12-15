@@ -25,9 +25,11 @@ _ROWS = """[...new Map([...document.querySelectorAll('a[href*="/itm/"]')]
 
 def remember(pairs, path, listing_url, result):
     source_id = re.search(r"/items/(\d+)", listing_url).group(1)
-    if path == "/resell-draft":  # parent: someone else's Vinted item; child: the owner's eBay copy
-        return {**pairs, f"r{source_id}": {"kind": "resell", "parent_url": listing_url, "ebay_draft_id": result["id"],
-                                           "ebay_title": result["title"][:80], "sku": f"V{source_id}"}}
+    if path in ("/resell-draft", "/ebay-draft"):  # parent: someone else's Vinted item; child: the owner's eBay copy
+        pairs = {**pairs, f"r{source_id}": {"kind": "resell", "parent_url": listing_url, "ebay_draft_id": result["id"],
+                                            "ebay_title": result["title"][:80], "sku": f"V{source_id}"}}
+        if path == "/resell-draft":
+            return pairs
     pair = dict(pairs.get(source_id, {}), sku=f"V{source_id}")
     if path == "/draft":
         pair["vinted_id"] = result["id"]
@@ -64,7 +66,8 @@ def ebay_rows_for(pair, rows, pairs):
     """Custom label first; the title only when no other open pair has the same one."""
     sku = re.compile(rf"(?<![\w]){re.escape(pair['sku'])}(?![\w])")
     title = pair.get("ebay_title")
-    title_unique = title and sum(p.get("ebay_title") == title for p in _open(pairs).values()) == 1
+    # Two watches on one eBay draft (own copy + Vinted original) are still one listing.
+    title_unique = title and len({p["ebay_draft_id"] for p in _open(pairs).values() if p.get("ebay_title") == title}) == 1
     return [r for r in rows if (pair.get("ebay_item_id") and r["item_id"] == pair["ebay_item_id"])
             or sku.search(r["text"]) or (title_unique and title in r["text"].splitlines())]
 
@@ -221,14 +224,17 @@ def sync_once(seller, live=None, pairs_file=PAIRS_FILE):
     if not _open(pairs):
         return []  # nothing to watch: no account calls at all
     live = os.getenv("LISTING_SYNC_LIVE") == "1" if live is None else live
-    watching = _open(pairs).values()
-    vinted_items = _vinted_items(seller) if any(p.get("kind") != "resell" for p in watching) else []
-    parents = _parent_states(seller, pairs) if any(p.get("kind") == "resell" for p in watching) else {}
     with seller._ebay_lock, _ebay_tab() as tab:
         active, sold = _ebay_rows(tab, EBAY_ACTIVE), _ebay_rows(tab, EBAY_SOLD)
-        if learn_item_ids(pairs, active) != pairs:
-            pairs = learn_item_ids(pairs, active)
-            save_pairs(pairs, pairs_file)
+    if learn_item_ids(pairs, active) != pairs:
+        pairs = learn_item_ids(pairs, active)
+        save_pairs(pairs, pairs_file)
+    watching = _open(pairs).values()
+    vinted_items = _vinted_items(seller) if any(p.get("kind") != "resell" for p in watching) else []
+    # Only originals whose eBay copy is live matter; checking every unpublished draft would hammer Vinted.
+    listed = {k: p for k, p in _open(pairs).items() if p.get("kind") == "resell" and ebay_rows_for(p, active, pairs)}
+    parents = _parent_states(seller, listed) if listed else {}
+    with seller._ebay_lock, _ebay_tab() as tab:
         actions = plan(pairs, vinted_items, active, sold, parents)
         for kind, source_id, target in actions:
             title = pairs[source_id].get("ebay_title", source_id)

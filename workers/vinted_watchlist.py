@@ -68,7 +68,7 @@ def handle_callback(data, make_draft, make_ebay_draft=None, make_resell=None):
                           *([f"Filled in: {', '.join(f'{k} {v}' for k, v in r['guessed'].items())} (check them)"] if r.get('guessed') else []),
                           *([f"Please set: {', '.join(r['missing'])}"] if r.get('missing') else []),
                           'Check postage, then List it:', r['edit_url'],
-                          *(['Watching the Vinted original: if it sells or goes, the eBay listing is ended.'] if kind == 'resell' else [])])
+                          'Watching the Vinted original: if it sells or goes, the eBay listing is ended; if eBay sells first, you get a link to buy it.'])
     try:
         r = make_draft(f"https://www.vinted.co.uk/items/{data.split(':', 1)[1]}")
     except Exception as err:  # noqa: BLE001

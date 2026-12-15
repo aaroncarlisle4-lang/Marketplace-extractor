@@ -232,12 +232,11 @@ class TestNotify:
         assert [b["callback_data"] for b in buttons] == ["draft:1", "ebay:1"]
         assert "eBay" in buttons[1]["text"]
 
-    def test_vinted_alert_has_a_resell_on_ebay_button_on_its_own_row(self, backend):
+    def test_vinted_alert_has_one_ebay_button_because_every_ebay_draft_is_watched(self, backend):
         _, telegram = backend
         run([vinted_listing("1", imageUrl="https://img.example/1.jpg")])
         [(_, payload)] = telegram.calls
-        [resell] = json.loads(payload["reply_markup"])["inline_keyboard"][1]
-        assert resell["callback_data"] == "resell:1" and "Resell" in resell["text"]
+        assert len(json.loads(payload["reply_markup"])["inline_keyboard"]) == 1
 
     def test_never_alerts_same_listing_twice(self, backend):
         _, telegram = backend
