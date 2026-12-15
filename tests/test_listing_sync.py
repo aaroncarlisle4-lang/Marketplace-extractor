@@ -273,3 +273,47 @@ def test_a_cancelled_or_unpaid_sale_is_still_ignored():
     pairs = remember({}, "/resell-draft", URL, {"id": "77", "title": "T"})
     for status in ("Cancelled", "Order cancelled", "Cancellation requested", "Awaiting payment", "Canceled"):
         assert plan(pairs, [], [], [_my_ebay_row("1", "T", status)]) == [], status
+
+
+def test_a_live_listing_missing_from_active_twice_is_reported_once():
+    from listing_sync import vanished
+
+    pairs = {k: {**p, "ebay_item_id": "198870951881"} for k, p in resold().items()}
+    pairs, tell = vanished(pairs, active=[], sold=[])
+    assert tell == []  # one missed read could be a page glitch
+    pairs, tell = vanished(pairs, active=[], sold=[])
+    assert tell == ["r777"]
+    assert vanished(pairs, active=[], sold=[])[1] == []
+
+
+def test_a_listing_seen_again_resets_and_one_never_live_is_ignored():
+    from listing_sync import vanished
+
+    pairs = {k: {**p, "ebay_item_id": "198870951881"} for k, p in resold().items()}
+    pairs, _ = vanished(pairs, active=[], sold=[])
+    pairs, tell = vanished(pairs, active=[ebay("198870951881", "North Face jacket L")], sold=[])
+    assert tell == [] and not pairs["r777"].get("missing")
+    assert vanished(resold(), active=[], sold=[])[1] == []
+
+
+def test_sync_keeps_running_when_a_pass_and_its_warning_both_fail(monkeypatch):
+    import types
+
+    import listing_sync
+
+    passes = []
+
+    def failing_pass(seller):
+        passes.append(1)
+        if len(passes) == 3:
+            raise KeyboardInterrupt  # ends the test loop
+        raise RuntimeError("Chrome not up yet")
+
+    def broken_telegram(text):
+        raise OSError("no network")
+
+    monkeypatch.setattr(listing_sync, "sync_once", failing_pass)
+    monkeypatch.setattr(listing_sync.time, "sleep", lambda s: None)
+    with pytest.raises(KeyboardInterrupt):
+        listing_sync.sync_forever(types.SimpleNamespace(_telegram=broken_telegram))
+    assert len(passes) == 3

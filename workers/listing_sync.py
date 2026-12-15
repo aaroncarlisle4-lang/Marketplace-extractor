@@ -82,6 +82,26 @@ def learn_item_ids(pairs, active):
     return learned
 
 
+def vanished(pairs, active, sold):
+    """Safety net that does not rely on reading the Sold page: a live listing missing from Active on two reads in a row."""
+    out, tell = dict(pairs), []
+    for key, pair in _open(pairs).items():
+        if not pair.get("ebay_item_id") or pair.get("told_vanished"):
+            continue
+        if any(r["item_id"] == pair["ebay_item_id"] for r in active):
+            out[key] = {k: v for k, v in pair.items() if k != "missing"}
+            continue
+        missing = pair.get("missing", 0) + 1
+        out[key] = {**pair, "missing": missing}
+        if missing >= 2:
+            out[key]["told_vanished"] = True
+            tell.append(key)
+    return out, tell
+
+
+UNLINKED = []  # live eBay listings no watch could match (e.g. the title was edited), shown in the daily message
+
+
 def heartbeat_due(now, last_day):
     return now.hour >= 9 and now.date().isoformat() != last_day
 
@@ -229,6 +249,12 @@ def sync_once(seller, live=None, pairs_file=PAIRS_FILE):
     if learn_item_ids(pairs, active) != pairs:
         pairs = learn_item_ids(pairs, active)
         save_pairs(pairs, pairs_file)
+    linked = {r["item_id"] for p in _open(pairs).values() for r in ebay_rows_for(p, active, pairs)}
+    baseline_file = os.path.join(os.path.dirname(pairs_file), "ebay-baseline.json")
+    if not os.path.exists(baseline_file):  # listings that were live before the bot existed are not its business
+        save_pairs({r["item_id"]: True for r in active}, baseline_file)
+    baseline = load_pairs(baseline_file)
+    UNLINKED[:] = [r["text"].splitlines()[0] for r in active if r["item_id"] not in linked and r["item_id"] not in baseline]
     watching = _open(pairs).values()
     vinted_items = _vinted_items(seller) if any(p.get("kind") != "resell" for p in watching) else []
     # Only originals whose eBay copy is live matter; checking every unpublished draft would hammer Vinted.
@@ -236,6 +262,19 @@ def sync_once(seller, live=None, pairs_file=PAIRS_FILE):
     parents = _parent_states(seller, listed) if listed else {}
     with seller._ebay_lock, _ebay_tab() as tab:
         actions = plan(pairs, vinted_items, active, sold, parents)
+        acted = {source_id for _, source_id, _ in actions}
+        checked, tell = vanished(pairs, active, sold)
+        if checked != pairs:
+            pairs = checked
+            save_pairs(pairs, pairs_file)
+        told = set()
+        for key in (k for k in tell if k not in acted):
+            pair = pairs[key]
+            if pair["ebay_item_id"] in told:
+                continue
+            told.add(pair["ebay_item_id"])
+            buy = f" If it sold, buy it now on Vinted: {pair['parent_url']}" if pair.get("kind") == "resell" else " If it sold, check its Vinted copy."
+            seller._telegram(f"Your eBay listing {pair['ebay_item_id']} ({pair.get('ebay_title', '')}) is no longer live.{buy}")
         for kind, source_id, target in actions:
             title = pairs[source_id].get("ebay_title", source_id)
             if kind == "both_sold":
@@ -264,9 +303,17 @@ def sync_once(seller, live=None, pairs_file=PAIRS_FILE):
     return actions
 
 
-def sync_forever(seller, every_seconds=300):
+def sync_forever(seller, every_seconds=300, startup_delay=90):
+    """Never returns: a failure (or a failed warning about it) must not stop future checks."""
     from datetime import datetime
 
+    def tell(text):
+        try:
+            seller._telegram(text)
+        except Exception as err:  # noqa: BLE001
+            print(f"listing sync could not send Telegram: {err}", flush=True)
+
+    time.sleep(startup_delay)  # let the eBay and Vinted Chromes start first
     failing, last_heartbeat = False, None
     while True:
         try:
@@ -274,10 +321,11 @@ def sync_forever(seller, every_seconds=300):
             failing = False
             if heartbeat_due(datetime.now(), last_heartbeat):  # silence would otherwise look the same as a broken sync
                 last_heartbeat = datetime.now().date().isoformat()
-                seller._telegram(f"Vinted/eBay sync OK: watching {len(_open(load_pairs()))} item(s).")
+                unlinked = f"\nLive eBay listings NOT watched (title changed?): {'; '.join(UNLINKED)}" if UNLINKED else ""
+                tell(f"Vinted/eBay sync OK: watching {len(_open(load_pairs()))} item(s).{unlinked}")
         except Exception as err:  # noqa: BLE001
             print(f"listing sync failed: {err}", flush=True)
             if not failing:
-                seller._telegram(f"Vinted/eBay sync failed: {str(err)[:200]}. It keeps retrying; tell Claude if this repeats.")
+                tell(f"Vinted/eBay sync failed: {str(err)[:200]}. It keeps retrying; tell Claude if this repeats.")
             failing = True
         time.sleep(every_seconds)
