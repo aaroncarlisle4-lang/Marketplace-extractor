@@ -261,3 +261,15 @@ def test_no_vinted_page_is_opened_while_no_ebay_copy_is_live(monkeypatch, tmp_pa
     monkeypatch.setattr(listing_sync, "_parent_states", lambda seller, pairs: pytest.fail("Vinted page opened"))
     listing_sync.save_pairs(resold(), str(tmp_path / "pairs.json"))
     assert run_sync(monkeypatch, tmp_path, True, [])[0] == []
+
+
+def test_a_paid_sale_row_with_a_cancel_order_button_is_still_a_sale():
+    pairs = remember({}, "/resell-draft", URL, {"id": "77", "title": "TEST LISTING Patagonia fleece blue medium"})
+    row = _my_ebay_row("198870951881", "TEST LISTING Patagonia fleece blue medium", "Paid 16 Dec\nPost by 18 Dec\nCancel order\nMore actions")
+    assert plan(pairs, [], [], [row]) == [("buy_on_vinted", "r555", URL)]
+
+
+def test_a_cancelled_or_unpaid_sale_is_still_ignored():
+    pairs = remember({}, "/resell-draft", URL, {"id": "77", "title": "T"})
+    for status in ("Cancelled", "Order cancelled", "Cancellation requested", "Awaiting payment", "Canceled"):
+        assert plan(pairs, [], [], [_my_ebay_row("1", "T", status)]) == [], status

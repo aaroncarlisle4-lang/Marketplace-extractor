@@ -16,7 +16,7 @@ VINTED_USER = "122912121"
 # This account has no Seller Hub (/sh/lst redirects to /sh/landing), so read My eBay.
 EBAY_ACTIVE = "https://www.ebay.co.uk/mys/active"
 EBAY_SOLD = "https://www.ebay.co.uk/mys/sold"
-_NOT_A_SALE = re.compile(r"awaiting payment|cancel", re.I)
+_NOT_A_SALE = re.compile(r"awaiting payment|cancell?ed|cancellation", re.I)  # status words only: paid rows carry a "Cancel order" button
 _ROWS = """[...new Map([...document.querySelectorAll('a[href*="/itm/"]')]
   .map(a => [a, a.closest('div.columns, tr')]).filter(([a, r]) => r)
   .map(([a, r]) => [r, {item_id: (a.href.match(/\\/itm\\/(?:[^/?]+\\/)?(\\d{9,})/) || [])[1], text: r.innerText}])).values()]
