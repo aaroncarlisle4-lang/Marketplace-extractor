@@ -317,3 +317,10 @@ def test_sync_keeps_running_when_a_pass_and_its_warning_both_fail(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         listing_sync.sync_forever(types.SimpleNamespace(_telegram=broken_telegram))
     assert len(passes) == 3
+
+
+def test_a_failure_while_the_phone_is_offline_says_so_in_plain_words():
+    from listing_sync import _why
+
+    assert "phone's Tailscale is offline" in _why(RuntimeError("page"), link_up=lambda: False)
+    assert "page odd" in _why(RuntimeError("page odd"), link_up=lambda: True)

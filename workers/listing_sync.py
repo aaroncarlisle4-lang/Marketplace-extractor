@@ -303,6 +303,24 @@ def sync_once(seller, live=None, pairs_file=PAIRS_FILE):
     return actions
 
 
+def phone_link_up(get=None):
+    """eBay is only ever reached through the owner's phone (Tailscale exit node on proxy 1056)."""
+    import requests
+
+    try:
+        (get or requests.get)("https://www.ebay.co.uk/robots.txt", proxies={"https": "http://127.0.0.1:1056"}, timeout=20)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _why(err, link_up=phone_link_up):
+    if not link_up():
+        return ("your phone's Tailscale is offline, so eBay can't be reached. Open Tailscale on the phone and switch it on "
+                "(set its battery use to Unrestricted so Android doesn't stop it).")
+    return f"{str(err)[:200]}. Tell Claude if this repeats."
+
+
 def sync_forever(seller, every_seconds=300, startup_delay=90):
     """Never returns: a failure (or a failed warning about it) must not stop future checks."""
     from datetime import datetime
@@ -326,6 +344,6 @@ def sync_forever(seller, every_seconds=300, startup_delay=90):
         except Exception as err:  # noqa: BLE001
             print(f"listing sync failed: {err}", flush=True)
             if not failing:
-                tell(f"Vinted/eBay sync failed: {str(err)[:200]}. It keeps retrying; tell Claude if this repeats.")
+                tell(f"Vinted/eBay sync failed: {_why(err)} It keeps retrying.")
             failing = True
         time.sleep(every_seconds)
