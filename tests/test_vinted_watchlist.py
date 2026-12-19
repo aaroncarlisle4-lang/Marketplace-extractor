@@ -131,3 +131,18 @@ class DraftButtonTests(unittest.TestCase):
             raise RuntimeError("session expired")
         self.assertIn("session expired", handle_callback("draft:7", boom))
         self.assertIsNone(handle_callback("other:1", boom))
+
+
+class PollDiagnosticTests(unittest.TestCase):
+    def test_poll_errors_do_not_leak_response_details(self):
+        from unittest.mock import Mock, patch
+        from vinted_watchlist import poll_updates
+        for code, detail, reason in [(401, '', 'unauthorized'), (409, 'webhook', 'active webhook'),
+                                     (409, 'other getUpdates', 'polling conflict')]:
+            response = Mock(ok=False, status_code=code)
+            response.json.return_value = {'description': detail + ' sensitive'}
+            with patch.dict('os.environ', {'TELEGRAM_BOT_TOKEN': 'sensitive', 'TELEGRAM_CHAT_ID': '1'}), \
+                    patch('vinted_watchlist.requests.post', return_value=response), \
+                    self.assertRaisesRegex(RuntimeError, reason) as error:
+                poll_updates(Mock(), {'offset': 0})
+            self.assertNotIn('sensitive', str(error.exception))

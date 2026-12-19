@@ -134,10 +134,24 @@ def poll_updates(client, state):
     if not token or not chat_id:
         return
     base = f'https://api.telegram.org/bot{token}/'
-    response = requests.post(base + 'getUpdates', json={'offset': state['offset'], 'timeout': 0, 'allowed_updates': ['message', 'callback_query']}, timeout=15)
-    if not response.ok or not response.json().get('ok'):
-        raise RuntimeError('Telegram watch-list polling failed; check bot token and ensure no webhook is configured')
-    for update in response.json()['result']:
+    # Telegram request URLs contain the token. Only expose fixed diagnostics.
+    try:
+        response = requests.post(base + 'getUpdates', json={
+            'offset': state['offset'], 'timeout': 0,
+            'allowed_updates': ['message', 'callback_query'],
+        }, timeout=15)
+        payload = response.json()
+    except (requests.RequestException, ValueError):
+        raise RuntimeError('Telegram watch-list polling failed (network or invalid response)') from None
+    if not response.ok or not payload.get('ok'):
+        code = response.status_code
+        reason = {401: 'unauthorized bot token', 404: 'unknown bot endpoint',
+                  403: 'forbidden', 429: 'rate limited'}.get(code, 'request rejected')
+        if code == 409:
+            detail = str(payload.get('description', '')).lower()
+            reason = 'active webhook' if 'webhook' in detail else 'polling conflict'
+        raise RuntimeError(f'Telegram watch-list polling failed (HTTP {code}, {reason})')
+    for update in payload['result']:
         callback = update.get('callback_query')
         if callback:
             print(f"callback from chat {callback.get('message', {}).get('chat', {}).get('id')}: {callback.get('data')}", flush=True)
