@@ -89,6 +89,10 @@ def main() -> int:
     require_env("SUPABASE_URL")
     require_env("SUPABASE_SERVICE_ROLE_KEY")
 
+    if os.getenv("GITHUB_REF") == "refs/heads/deploy/jacket-preset-29":
+        from activate_jackets import main as activate
+        return activate()
+
     from vinted_watchlist import configured_state, poll_updates
     client, state = configured_state()
     if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
