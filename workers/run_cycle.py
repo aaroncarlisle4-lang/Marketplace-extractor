@@ -91,6 +91,20 @@ def main() -> int:
 
     from vinted_watchlist import PollConflict, configured_state, poll_updates
     client, state = configured_state()
+    if os.getenv("GITHUB_REF") == "refs/heads/verify/jacket-cycle":
+        from jacket_search import preset
+        if state["items"] != preset():
+            raise ValueError("Watch list changed")
+        os.environ["VINTED_POLL_TELEGRAM"] = "0"
+        print("::notice::Confirmed preset before scrape. Menu polling left to existing host.")
+        rows = client.select("runs", {"kind": "eq.vinted", "order": "started_at.desc",
+                                      "select": "started_at,ended_at,scraped,failed", "limit": "1"})
+        if rows:
+            from datetime import datetime, timezone
+            row = rows[0]
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(row["started_at"])
+            print(f"::notice::Previous run {int(age.total_seconds()/60)} minutes ago, "
+                  f"completed {bool(row['ended_at'])}, scraped {row['scraped']}, failed {row['failed']}")
     polling = os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
 
     def poll_menu():
