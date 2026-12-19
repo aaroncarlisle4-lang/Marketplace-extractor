@@ -128,6 +128,10 @@ def load_state(client, defaults):
     return client.select(TABLE, {'id': 'eq.1', 'select': 'state'})[0]['state']
 
 
+class PollError(RuntimeError):
+    """Safe to show in the GitHub Actions summary without raw Telegram data."""
+
+
 def poll_updates(client, state):
     token = os.getenv('TELEGRAM_BOT_TOKEN')
     chat_id = os.getenv('TELEGRAM_CHAT_ID')
@@ -142,7 +146,7 @@ def poll_updates(client, state):
         }, timeout=15)
         payload = response.json()
     except (requests.RequestException, ValueError):
-        raise RuntimeError('Telegram watch-list polling failed (network or invalid response)') from None
+        raise PollError('Telegram watch-list polling failed (network or invalid response)') from None
     if not response.ok or not payload.get('ok'):
         code = response.status_code
         reason = {401: 'unauthorized bot token', 404: 'unknown bot endpoint',
@@ -150,7 +154,7 @@ def poll_updates(client, state):
         if code == 409:
             detail = str(payload.get('description', '')).lower()
             reason = 'active webhook' if 'webhook' in detail else 'polling conflict'
-        raise RuntimeError(f'Telegram watch-list polling failed (HTTP {code}, {reason})')
+        raise PollError(f'Telegram watch-list polling failed (HTTP {code}, {reason})')
     for update in payload['result']:
         callback = update.get('callback_query')
         if callback:

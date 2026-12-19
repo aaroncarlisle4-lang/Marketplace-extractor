@@ -199,6 +199,10 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            from vinted_watchlist import PollError
+            message = str(exc) if isinstance(exc, PollError) else type(exc).__name__
+            print(f"::error title=Vinted worker::{message}", flush=True)
         print(json.dumps({
             "status": "failed",
             "error": str(exc),
