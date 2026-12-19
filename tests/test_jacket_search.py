@@ -1,0 +1,91 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'workers'))
+from jacket_search import preset, typo_search
+from vinted_watchlist import handle_message, screen_watch
+from supabase_backup import format_alert
+import pytest
+
+
+def results(title, price=3000, **fields):
+    listing = dict(title=title, priceMinor=price, currency='GBP', publishedAtMs=990000,
+                   source='vinted_uk', url='https://example.org/item', **fields)
+    for watch in preset():
+        match = screen_watch(listing, watch, 1000000)
+        if match['eligibleForNotify']:
+            yield format_alert(listing, match)
+
+
+def test_swap_and_restore():
+    old = [{'query': 'custom', 'max_price_minor': 550, 'legacy': True}]
+    state = dict(items=old, pending='remove', offset=90)
+    handle_message(state, '/jackets')
+    assert len(state['items']) == 29
+    assert state['pending'] is None
+    assert typo_search(state['items'])['query'] in ('patigonia', 'patagona', 'barbor', 'babour')
+    handle_message(state, '/jackets')
+    handle_message(state, '/undo_jackets')
+    assert state == dict(items=old, pending=None, offset=90)
+
+
+@pytest.mark.parametrize('title', [
+    'Patagonia H2NO', 'Patigonia H2N0', 'Patagonia ski jacket',
+    'Patagonia jacket', 'Patagonia nano-puff puffer', 'Patagonia MicroPuff padded jacket',
+    'Barbor Bedale wax coat', 'Babour Spey', 'Patagonia Retro-X fleece',
+])
+def test_include(title):
+    assert 'Est. profit' in next(results(title))
+
+
+@pytest.mark.parametrize('title', [
+    'Patagonia vintage fleece jacket', 'Patagonia vintage Synchilla',
+    'Patagonia puffer jacket', 'Patagonia down sweater jacket', 'Patagonia DAS parka jacket',
+    'Patagonia Better Sweater jacket', 'Barbour vintage Bedale', 'Barbour Spey gilet',
+    'Patagonia ski jacket kids', 'Barbour Bedale hood only', 'Patagonia H2NO damaged',
+    'Patagonia nano puff vest', 'Barbour wax bag',
+])
+def test_exclude(title):
+    assert not list(results(title))
+
+
+def test_recognition_and_limits():
+    assert '£55.00' in next(results('Barbour coat', 3500, description='olive Bedale'))
+    assert not list(results('Barbour Bedale wax jacket', 4501))
+    assert not list(results('Patagonia Synchilla jacket', 3501))
+    assert not list(results('Patagonia H2NO jacket', 5001))
+
+    assert not list(results('Patagonia nanopuff jacket', 4501))
+    assert 'H2NO' in next(results('Patagonia H2NO jacket', description='no damage'))
+    assert not list(results('Barbour Bedale hood'))
+
+
+def test_cycle_keeps_primary_searches_and_deduplicates(monkeypatch):
+    import run_cycle
+    import vinted_watchlist
+    state = {'items': [], 'offset': 1}
+    handle_message(state, '/jackets')
+    monkeypatch.setattr(run_cycle, 'require_env', lambda key: None)
+    monkeypatch.setenv('VINTED_POLL_TELEGRAM', '0')
+    monkeypatch.setattr(vinted_watchlist, 'configured_state', lambda: (None, state))
+    calls, captured = [], []
+
+    def scrape(**config):
+        calls.append(config['query'])
+        assert not config['strict_target_only']
+        listing = dict(source='vinted_uk', listingId='1', title='Patagonia H2NO jacket',
+                       currency='GBP', priceMinor=4000, publishedAtMs=990000)
+        return {'listings': [listing], 'stats': {}}
+
+    def store(kind, listings, **kwargs):
+        captured.extend(listings)
+        return {}
+
+    monkeypatch.setattr(run_cycle, 'scrape_vinted_listings_with_stats', scrape)
+    monkeypatch.setattr(run_cycle, 'run_supabase', store)
+    assert run_cycle.main() == 0
+    assert len(calls) == 30
+    assert {'patagonia h2no', 'patagonia ski jacket', 'patagonia jacket'} <= set(calls)
+    assert len(captured) == 1
+    assert captured[0]['_watches'] == state['items']
+    assert screen_watch(captured[0], state['items'][0], 1000000)['eligibleForNotify']

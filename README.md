@@ -127,6 +127,19 @@ With `DISABLE_NOTIFY=1`, it keeps ingesting and screening in Convex without Tele
 
 ## Vinted Telegram watch list
 
+After deploying the updated worker on the polling host and scraper, send
+`/jackets` in the authorised bot chat. It saves the previous list and activates
+29 jacket searches. Check `/watchlist`. Repeating the command preserves edits.
+`/undo_jackets` restores the snapshot, discarding changes made since activation.
+
+The preset in `workers/jacket_search.py` adds one random misspelling query per
+cycle. Matches use listing text, so missing details can lead to missed items
+or false positives. Brand, model, colour and vintage filters apply only to
+preset searches. Manually added searches still use exact word matching.
+Alerts illustrate profit at hypothetical £80 or £100 resale prices less the
+listing price and £10 assumed expenses. Check actual sold prices and costs.
+
+
 Apply `supabase/migrations/20261030120000_vinted_watchlist.sql` to the existing
 Supabase project **before deploying these workers**. Set `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` on the

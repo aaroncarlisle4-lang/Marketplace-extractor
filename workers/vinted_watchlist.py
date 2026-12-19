@@ -13,6 +13,21 @@ def handle_message(state, text):
     text = text.strip()
     command = text.lower()
     items = state['items']
+    if command == '/jackets':
+        from jacket_search import preset
+        if 'before_jackets' in state:
+            return 'Jacket searches already active. Use /watchlist or /undo_jackets.'
+        state['before_jackets'] = items
+        state['items'] = preset()
+        state['pending'] = None
+        return (f"Activated {len(state['items'])} jacket searches for next cycle. "
+                "Use /watchlist to review or /undo_jackets to restore your previous list.")
+    if command == '/undo_jackets':
+        if 'before_jackets' not in state:
+            return 'No previous list to restore.'
+        state['items'] = state.pop('before_jackets')
+        state['pending'] = None
+        return 'Previous watch list restored.'
     if command in {'/start', '/help', 'cancel'}:
         state['pending'] = None
         return 'Use Add item to save a search, Watch list to review it, or Remove item to delete it.'
@@ -95,12 +110,16 @@ def screen_watch(listing, watch, now_ms):
     listing_words = set(re.findall(r'\w+', blob))
     age = _age_minutes(listing.get('publishedAtMs'), now_ms)
     price = listing.get('priceMinor')
-    match = (bool(words) and all(w in listing_words for w in words)
+    from jacket_search import evaluate, estimate
+    jacket = evaluate(listing, watch) if watch.get('jackets') else None
+    relevant = bool(jacket) if watch.get('jackets') else bool(words) and all(w in listing_words for w in words)
+    match = (relevant
              and listing.get('currency') == 'GBP' and isinstance(price, (int, float))
              and 0 <= price <= watch['max_price_minor'] and age < 1440)
     return {'isMatch': match, 'eligibleForNotify': match and age < 60,
             'ageMinutes': age, 'freshnessBucket': _freshness(age, 10),
-            'score': 60 if match else 0, 'reasons': [] if match else ['watch_filters_not_met']}
+            **({'estimate': estimate(jacket[0], price)} if jacket and match else {}),
+            'score': (jacket[1] if jacket else 60) if match else 0, 'reasons': [] if match else ['watch_filters_not_met']}
 
 
 def load_state(client, defaults):

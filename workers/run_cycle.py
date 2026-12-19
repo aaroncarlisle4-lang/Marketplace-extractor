@@ -94,6 +94,12 @@ def main() -> int:
     if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
         poll_updates(client, state)
     watches = [dict(watch) for watch in state["items"]]
+    jackets = [w for w in watches if w.get("jackets")]
+    if jackets:
+        from jacket_search import typo_search
+        extra = typo_search(jackets)
+        if extra:
+            watches.append(extra)
     queries = [watch["query"] for watch in watches]
 
     target_terms = parse_list_env(os.getenv("VINTED_TARGET_TERMS"))
@@ -113,7 +119,7 @@ def main() -> int:
     max_item_age_hours = int(os.getenv("MAX_ITEM_AGE_HOURS", "24"))
     disable_notify = os.getenv("DISABLE_NOTIFY", "0").strip().lower() in {"1", "true", "yes", "on"}
 
-    per_query_runtime_seconds = max(30, int(max_runtime_seconds / max(1, len(queries))))
+    per_query_runtime_seconds = max(10 if jackets else 30, int(max_runtime_seconds / max(1, len(queries))))
     deduped_listings: Dict[str, Dict[str, Any]] = {}
     scrape_results_by_query: List[Dict[str, Any]] = []
 
@@ -142,7 +148,14 @@ def main() -> int:
         for listing in listings_for_query:
             key = f"{listing.get('source', 'unknown')}:{listing.get('listingId', '')}"
             previous = deduped_listings.get(key, {})
-            listing["_watches"] = previous.get("_watches", []) + [watch]
+            matched = previous.get("_watches", [])
+            if watch.get("jackets"):
+                # Check typo and broad results against the enabled, capped searches.
+                if not any(w.get("jackets") for w in matched):
+                    matched = matched + jackets
+            else:
+                matched = matched + [watch]
+            listing["_watches"] = matched
             deduped_listings[key] = listing
 
         if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
