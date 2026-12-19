@@ -89,3 +89,22 @@ def test_cycle_keeps_primary_searches_and_deduplicates(monkeypatch):
     assert len(captured) == 1
     assert captured[0]['_watches'] == state['items']
     assert screen_watch(captured[0], state['items'][0], 1000000)['eligibleForNotify']
+
+
+def test_menu_conflict_does_not_stop_saved_searches(monkeypatch):
+    from unittest.mock import Mock
+    import run_cycle
+    import vinted_watchlist as menu
+    monkeypatch.setenv('VINTED_POLL_TELEGRAM', '1')
+    monkeypatch.setattr(run_cycle, 'require_env', lambda key: None)
+    monkeypatch.setattr(menu, 'configured_state', lambda: (None, {'items': preset()}))
+    poll = Mock(side_effect=menu.PollConflict('conflict'))
+    monkeypatch.setattr(menu, 'poll_updates', poll)
+    scrape = Mock(return_value={'listings': [], 'stats': {}})
+    monkeypatch.setattr(run_cycle, 'scrape_vinted_listings_with_stats', scrape)
+    assert run_cycle.main() == 0
+    assert scrape.call_count == 30
+    poll.assert_called_once()
+    poll.side_effect = menu.PollError('authorization')
+    with pytest.raises(menu.PollError):
+        run_cycle.main()

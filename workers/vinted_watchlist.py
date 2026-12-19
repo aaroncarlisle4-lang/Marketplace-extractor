@@ -132,6 +132,10 @@ class PollError(RuntimeError):
     """Safe to show in the GitHub Actions summary without raw Telegram data."""
 
 
+class PollConflict(PollError):
+    """Another Telegram consumer owns this bot's updates."""
+
+
 def poll_updates(client, state):
     token = os.getenv('TELEGRAM_BOT_TOKEN')
     chat_id = os.getenv('TELEGRAM_CHAT_ID')
@@ -154,7 +158,8 @@ def poll_updates(client, state):
         if code == 409:
             detail = str(payload.get('description', '')).lower()
             reason = 'active webhook' if 'webhook' in detail else 'polling conflict'
-        raise PollError(f'Telegram watch-list polling failed (HTTP {code}, {reason})')
+        error = PollConflict if code == 409 else PollError
+        raise error(f'Telegram watch-list polling failed (HTTP {code}, {reason})')
     for update in payload['result']:
         callback = update.get('callback_query')
         if callback:

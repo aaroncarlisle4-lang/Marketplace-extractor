@@ -89,10 +89,20 @@ def main() -> int:
     require_env("SUPABASE_URL")
     require_env("SUPABASE_SERVICE_ROLE_KEY")
 
-    from vinted_watchlist import configured_state, poll_updates
+    from vinted_watchlist import PollConflict, configured_state, poll_updates
     client, state = configured_state()
-    if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
-        poll_updates(client, state)
+    polling = os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
+
+    def poll_menu():
+        nonlocal polling
+        if polling:
+            try:
+                poll_updates(client, state)
+            except PollConflict as exc:
+                polling = False
+                print(f"::warning::{exc}. Continuing saved searches without menu polling.", flush=True)
+
+    poll_menu()
     watches = [dict(watch) for watch in state["items"]]
     jackets = [w for w in watches if w.get("jackets")]
     if jackets:
@@ -158,10 +168,11 @@ def main() -> int:
             listing["_watches"] = matched
             deduped_listings[key] = listing
 
-        if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
-            poll_updates(client, state)
+        poll_menu()
 
     listings = list(deduped_listings.values())
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        print(f"::notice::Completed {len(queries)} queries, {len(listings)} distinct listings", flush=True)
     if not listings:
         print(json.dumps({
             "scraped": 0,
@@ -185,6 +196,10 @@ def main() -> int:
         "supabase": supabase_result,
     }, indent=2))
 
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        notify = supabase_result.get("notify") or {}
+        print(f"::notice::Matched {supabase_result.get('matched', 0)}, "
+              f"sent {notify.get('sent', 0)}, failed {notify.get('failed', 0)}", flush=True)
     return finish(supabase_result)
 
 

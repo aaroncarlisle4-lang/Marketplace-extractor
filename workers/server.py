@@ -25,7 +25,7 @@ _last_run = {
 }
 
 # Hard timeout: kill Chrome + scraper if it overruns
-_SUBPROCESS_TIMEOUT = int(os.getenv("SUBPROCESS_TIMEOUT_SECONDS", "150"))
+_SUBPROCESS_TIMEOUT = int(os.getenv("SUBPROCESS_TIMEOUT_SECONDS", "540"))
 
 
 def run_vinted_cycle():
