@@ -91,6 +91,27 @@ def main() -> int:
 
     from vinted_watchlist import PollConflict, configured_state, poll_updates
     client, state = configured_state()
+    if os.getenv("GITHUB_REF") == "refs/heads/verify/barbour-condition":
+        from vinted_scraper import barbour_condition_ok
+        from vinted_watchlist import screen_watch
+        from supabase_backup import normalize_listing
+        import time
+        watches = [w for w in state["items"] if w["query"] in ("barbour wax", "barbour waxed", "barbour bedale")]
+        assert len(watches) == 3
+        distinct = {}
+        for watch in watches:
+            batch = scrape_vinted_listings_with_stats(query=watch["query"], max_pages=1, max_runtime_seconds=40,
+                        max_price_gbp=watch["max_price_minor"]/100, strict_target_only=False)
+            for raw in batch["listings"]:
+                distinct[raw["listingId"]] = normalize_listing(raw)
+        items = [l for l in distinct.values() if l]
+        passed = [l for l in items if barbour_condition_ok(l["condition"])]
+        matches = [l for l in items if any(screen_watch(l,w,int(time.time()*1000))["isMatch"] for w in watches)]
+        assert all(l in passed for l in matches)
+        print(f"::notice::Barbour sample: {len(items)} distinct, {len(passed)} confirmed condition, {len(matches)} matches")
+        if not items:
+            raise ValueError("Empty sample")
+        return 0
     polling = os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
 
     def poll_menu():
