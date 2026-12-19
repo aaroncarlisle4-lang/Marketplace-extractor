@@ -9,6 +9,7 @@ import pytest
 
 
 def results(title, price=3000, **fields):
+    fields.setdefault('condition', 'Very good')
     listing = dict(title=title, priceMinor=price, currency='GBP', publishedAtMs=990000,
                    source='vinted_uk', url='https://example.org/item', **fields)
     for watch in preset():
@@ -108,3 +109,31 @@ def test_menu_conflict_does_not_stop_saved_searches(monkeypatch):
     poll.side_effect = menu.PollError('authorization')
     with pytest.raises(menu.PollError):
         run_cycle.main()
+
+
+@pytest.mark.parametrize('condition', ['Very good', ' VERY  GOOD condition ', 'New without tags',
+                                       'New with tags', '1', '2', '6'])
+def test_barbour_minimum(condition):
+    assert list(results('Barbour Bedale', condition=condition))
+
+
+@pytest.mark.parametrize('condition', [None, '', 'Good', 'Good condition', 'Satisfactory',
+                                       '3', '4', '12', 'Like new', 'not very good'])
+def test_barbour_below_minimum(condition):
+    assert not list(results('Barbour Bedale very good', condition=condition))
+    assert not list(results('Babour Spey', condition=condition))
+    assert list(results('Patagonia H2NO jacket', condition=condition))
+
+
+def test_search_statuses_and_item_page():
+    from vinted_scraper import search_conditions, define_criteria_query
+    from vinted_draft import item_condition
+    import json
+    for query in ['Barbour Ashby', 'barbor', 'babour']:
+        params = define_criteria_query(condition=search_conditions(query))
+        assert 'status[]=3' not in params
+        assert all(f'status[]={i}' in params for i in [1, 2, 6])
+    assert 'good condition' in search_conditions('patagonia jacket')
+    status = '{"code":"status","data":{"value":"Very good"}}'
+    assert item_condition('self.__next_f.push([1,' + json.dumps(status) + '])') == 'Very good'
+    assert item_condition('Very good condition') is None

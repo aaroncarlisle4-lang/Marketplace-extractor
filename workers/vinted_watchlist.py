@@ -113,6 +113,10 @@ def screen_watch(listing, watch, now_ms):
     from jacket_search import evaluate, estimate
     jacket = evaluate(listing, watch) if watch.get('jackets') else None
     relevant = bool(jacket) if watch.get('jackets') else bool(words) and all(w in listing_words for w in words)
+    from vinted_scraper import barbour_condition_ok, is_barbour
+    if relevant and (is_barbour(watch['query']) or is_barbour(listing.get('brand'))
+                     or is_barbour(listing.get('title'))):
+        relevant = barbour_condition_ok(listing.get('condition'))
     match = (relevant
              and listing.get('currency') == 'GBP' and isinstance(price, (int, float))
              and 0 <= price <= watch['max_price_minor'] and age < 1440)

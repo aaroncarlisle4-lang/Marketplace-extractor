@@ -28,6 +28,18 @@ def _photo_url(photo: Dict[str, Any]) -> Optional[str]:
     return full or (max(thumbs, key=lambda t: t.get("width") or 0)["url"] if thumbs else None)
 
 
+def item_condition(html: str):
+    """Use only an unambiguous structured condition, never seller prose."""
+    try:
+        statuses = [a.get("data") for a in _objects_at(_flight_text(html), '{"code":"status"', 0)
+                    if isinstance(a, dict)]
+    except ValueError:
+        return None
+    values = {data["value"] for data in statuses
+              if isinstance(data, dict) and isinstance(data.get("value"), str)}
+    return values.pop() if len(values) == 1 else None
+
+
 def parse_item_page(html: str) -> Dict[str, Any]:
     product = next((p for p in (json.loads(m) for m in _LD.findall(html)) if p.get("@type") == "Product"), None)
     text = _flight_text(html)
