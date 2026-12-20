@@ -91,7 +91,12 @@ def main() -> int:
 
     from vinted_watchlist import PollConflict, configured_state, poll_updates
     client, state = configured_state()
-    polling = os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
+    updating_barbour = os.getenv("GITHUB_REF") == "refs/heads/deploy/three-barbour-models"
+    if updating_barbour:
+        from migrate_barbour import migrate
+        state, other = migrate(client, state)
+        print(f"::notice::Verified Bedale, Beaufort and Ashby; preserved {other} other watches")
+    polling = not updating_barbour and os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
 
     def poll_menu():
         nonlocal polling
