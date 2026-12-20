@@ -33,7 +33,7 @@ def test_swap_and_restore():
 @pytest.mark.parametrize('title', [
     'Patagonia H2NO', 'Patigonia H2N0', 'Patagonia ski jacket',
     'Patagonia jacket', 'Patagonia nano-puff puffer', 'Patagonia MicroPuff padded jacket',
-    'Barbor Bedale wax coat', 'Babour Spey', 'Patagonia Retro-X fleece',
+    'Barbor Bedale wax coat', 'Babour Spey jacket', 'Patagonia Retro-X fleece',
 ])
 def test_include(title):
     assert 'Est. profit' in next(results(title))
@@ -51,7 +51,7 @@ def test_exclude(title):
 
 
 def test_recognition_and_limits():
-    assert '£55.00' in next(results('Barbour coat', 3500, description='olive Bedale'))
+    assert '£55.00' in next(results('Barbour Bedale coat', 3500, description='olive'))
     assert not list(results('Barbour Bedale wax jacket', 4501))
     assert not list(results('Patagonia Synchilla jacket', 3501))
     assert not list(results('Patagonia H2NO jacket', 5001))
@@ -85,10 +85,11 @@ def test_cycle_keeps_primary_searches_and_deduplicates(monkeypatch):
     monkeypatch.setattr(run_cycle, 'scrape_vinted_listings_with_stats', scrape)
     monkeypatch.setattr(run_cycle, 'run_supabase', store)
     assert run_cycle.main() == 0
-    assert len(calls) == 30
+    assert len(calls) == 27
     assert {'patagonia h2no', 'patagonia ski jacket', 'patagonia jacket'} <= set(calls)
     assert len(captured) == 1
-    assert captured[0]['_watches'] == state['items']
+    assert len(captured[0]['_watches']) == 26
+    assert not {'barbour wax', 'barbour waxed', 'barbour cropped'}.intersection(calls)
     assert screen_watch(captured[0], state['items'][0], 1000000)['eligibleForNotify']
 
 
@@ -104,7 +105,7 @@ def test_menu_conflict_does_not_stop_saved_searches(monkeypatch):
     scrape = Mock(return_value={'listings': [], 'stats': {}})
     monkeypatch.setattr(run_cycle, 'scrape_vinted_listings_with_stats', scrape)
     assert run_cycle.main() == 0
-    assert scrape.call_count == 30
+    assert scrape.call_count == 27
     poll.assert_called_once()
     poll.side_effect = menu.PollError('authorization')
     with pytest.raises(menu.PollError):
@@ -114,14 +115,14 @@ def test_menu_conflict_does_not_stop_saved_searches(monkeypatch):
 @pytest.mark.parametrize('condition', ['Very good', ' VERY  GOOD condition ', 'New without tags',
                                        'New with tags', '1', '2', '6'])
 def test_barbour_minimum(condition):
-    assert list(results('Barbour Bedale', condition=condition))
+    assert list(results('Barbour Bedale jacket', condition=condition))
 
 
 @pytest.mark.parametrize('condition', [None, '', 'Good', 'Good condition', 'Satisfactory',
                                        '3', '4', '12', 'Like new', 'not very good'])
 def test_barbour_below_minimum(condition):
-    assert not list(results('Barbour Bedale very good', condition=condition))
-    assert not list(results('Babour Spey', condition=condition))
+    assert not list(results('Barbour Bedale jacket very good', condition=condition))
+    assert not list(results('Babour Spey jacket', condition=condition))
     assert list(results('Patagonia H2NO jacket', condition=condition))
 
 
@@ -137,3 +138,28 @@ def test_search_statuses_and_item_page():
     status = '{"code":"status","data":{"value":"Very good"}}'
     assert item_condition('self.__next_f.push([1,' + json.dumps(status) + '])') == 'Very good'
     assert item_condition('Very good condition') is None
+
+
+@pytest.mark.parametrize('title, fields', [
+    ('Barbour waxed bucket hats', {}),
+    ('Barbour Bedale wool scarves', {'category': 'Jackets'}),
+    ('Barbour Bedale jacket replacement hood', {}),
+    ('Barbour wax jacket', {'description': 'Looks like a Bedale'}),
+    ('Barbour International hoodie', {}),
+    ('Barbour International jacket', {}),
+    ('Barbour Bedale jacket', {'category': 'Hats'}),
+    ('Barbour Bedale jacket', {'description': 'No holes, minor staining'}),
+    ('Barbour Beaufort jacket', {'description': 'Missing zip pull and needs rewaxing'}),
+])
+def test_barbour_requires_named_outerwear_without_defects(title, fields):
+    assert not list(results(title, **fields))
+    listing = dict(title=title, condition='Very good', currency='GBP', priceMinor=3000,
+                   publishedAtMs=990000, **fields)
+    manual = {'query': 'barbour', 'max_price_minor': 5000}
+    assert not screen_watch(listing, manual, 1000000)['isMatch']
+
+
+def test_barbour_modelled_outerwear_with_condition_evidence():
+    assert list(results('Barbour Bedale jacket with detachable hood', description='No holes or tears'))
+    assert list(results('Barbour Spey', category='Jackets'))
+    assert list(results('Barbour International wax jacket'))

@@ -110,13 +110,18 @@ def screen_watch(listing, watch, now_ms):
     listing_words = set(re.findall(r'\w+', blob))
     age = _age_minutes(listing.get('publishedAtMs'), now_ms)
     price = listing.get('priceMinor')
-    from jacket_search import evaluate, estimate
+    from jacket_search import barbour_model, evaluate, estimate
     jacket = evaluate(listing, watch) if watch.get('jackets') else None
     relevant = bool(jacket) if watch.get('jackets') else bool(words) and all(w in listing_words for w in words)
     from vinted_scraper import barbour_condition_ok, is_barbour
-    if relevant and (is_barbour(watch['query']) or is_barbour(listing.get('brand'))
-                     or is_barbour(listing.get('title'))):
+    barbour_query = is_barbour(watch['query'])
+    barbour_listing = is_barbour(listing.get('brand')) or is_barbour(listing.get('title'))
+    if relevant and (barbour_query or barbour_listing):
         relevant = barbour_condition_ok(listing.get('condition'))
+        if watch.get('jackets'):
+            relevant = relevant and barbour_query  # The preset already validates the jacket model.
+        else:
+            relevant = relevant and bool(barbour_model(listing))
     match = (relevant
              and listing.get('currency') == 'GBP' and isinstance(price, (int, float))
              and 0 <= price <= watch['max_price_minor'] and age < 1440)

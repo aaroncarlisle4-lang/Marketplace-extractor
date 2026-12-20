@@ -136,9 +136,12 @@ The preset in `workers/jacket_search.py` adds one random misspelling query per
 cycle. Matches use listing text, so missing details can lead to missed items
 or false positives. Brand, model, colour and vintage filters apply only to
 preset searches. Manually added searches still use exact word matching.
-Barbour watch alerts require a Vinted condition of Very good, New without
-tags or New with tags. Missing or unclear grades are excluded, even if
-the description says otherwise. This applies to manual Barbour watches too.
+Barbour watches require a named model in the title and jacket or coat evidence
+in the title or category. The preset skips broad wax, waxed and cropped
+searches while preserving those saved watchlist entries. Alerts require a
+Vinted condition of Very good, New without tags or New with tags and skip
+accessories and listings describing defects. These checks apply to manual
+Barbour watches too.
 Alerts illustrate profit at hypothetical £80 or £100 resale prices less the
 listing price and £10 assumed expenses. Check actual sold prices and costs.
 
