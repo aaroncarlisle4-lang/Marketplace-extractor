@@ -103,9 +103,9 @@ def main() -> int:
                 print(f"::warning::{exc}. Continuing saved searches without menu polling.", flush=True)
 
     poll_menu()
-    from jacket_search import BARBOUR_BROAD_QUERIES
+    from jacket_search import barbour_watch_allowed
     watches = [dict(watch) for watch in state["items"]
-               if not watch.get("jackets") or watch["query"] not in BARBOUR_BROAD_QUERIES]
+               if barbour_watch_allowed(watch["query"])]
     jackets = [w for w in watches if w.get("jackets")]
     if jackets:
         from jacket_search import typo_search

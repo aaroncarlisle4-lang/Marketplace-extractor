@@ -22,7 +22,7 @@ def test_swap_and_restore():
     old = [{'query': 'custom', 'max_price_minor': 550, 'legacy': True}]
     state = dict(items=old, pending='remove', offset=90)
     handle_message(state, '/jackets')
-    assert len(state['items']) == 29
+    assert len(state['items']) == 18
     assert state['pending'] is None
     assert typo_search(state['items'])['query'] in ('patigonia', 'patagona', 'barbor', 'babour')
     handle_message(state, '/jackets')
@@ -33,7 +33,7 @@ def test_swap_and_restore():
 @pytest.mark.parametrize('title', [
     'Patagonia H2NO', 'Patigonia H2N0', 'Patagonia ski jacket',
     'Patagonia jacket', 'Patagonia nano-puff puffer', 'Patagonia MicroPuff padded jacket',
-    'Barbor Bedale wax coat', 'Babour Spey jacket', 'Patagonia Retro-X fleece',
+    'Barbor Bedale wax coat', 'Patagonia Retro-X fleece',
 ])
 def test_include(title):
     assert 'Est. profit' in next(results(title))
@@ -85,10 +85,10 @@ def test_cycle_keeps_primary_searches_and_deduplicates(monkeypatch):
     monkeypatch.setattr(run_cycle, 'scrape_vinted_listings_with_stats', scrape)
     monkeypatch.setattr(run_cycle, 'run_supabase', store)
     assert run_cycle.main() == 0
-    assert len(calls) == 27
+    assert len(calls) == 19
     assert {'patagonia h2no', 'patagonia ski jacket', 'patagonia jacket'} <= set(calls)
     assert len(captured) == 1
-    assert len(captured[0]['_watches']) == 26
+    assert len(captured[0]['_watches']) == 18
     assert not {'barbour wax', 'barbour waxed', 'barbour cropped'}.intersection(calls)
     assert screen_watch(captured[0], state['items'][0], 1000000)['eligibleForNotify']
 
@@ -105,7 +105,7 @@ def test_menu_conflict_does_not_stop_saved_searches(monkeypatch):
     scrape = Mock(return_value={'listings': [], 'stats': {}})
     monkeypatch.setattr(run_cycle, 'scrape_vinted_listings_with_stats', scrape)
     assert run_cycle.main() == 0
-    assert scrape.call_count == 27
+    assert scrape.call_count == 19
     poll.assert_called_once()
     poll.side_effect = menu.PollError('authorization')
     with pytest.raises(menu.PollError):
@@ -161,5 +161,8 @@ def test_barbour_requires_named_outerwear_without_defects(title, fields):
 
 def test_barbour_modelled_outerwear_with_condition_evidence():
     assert list(results('Barbour Bedale jacket with detachable hood', description='No holes or tears'))
-    assert list(results('Barbour Spey', category='Jackets'))
-    assert list(results('Barbour International wax jacket'))
+    assert list(results('Barbour Ashby', category='Jackets'))
+    assert list(results('Barbour Beaufort wax jacket', price=4000))
+    assert not list(results('Barbour Beaufort wax jacket', price=4001))
+    assert not list(results('Barbour Spey wax jacket'))
+    assert not list(results('Barbour International wax jacket'))

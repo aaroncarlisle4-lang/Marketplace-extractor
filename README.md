@@ -129,7 +129,7 @@ With `DISABLE_NOTIFY=1`, it keeps ingesting and screening in Convex without Tele
 
 After deploying the updated worker on the polling host and scraper, send
 `/jackets` in the authorised bot chat. It saves the previous list and activates
-29 jacket searches. Check `/watchlist`. Repeating the command preserves edits.
+18 jacket searches. Check `/watchlist`. Repeating the command preserves edits.
 `/undo_jackets` restores the snapshot, discarding changes made since activation.
 
 The preset in `workers/jacket_search.py` adds one random misspelling query per
@@ -137,8 +137,7 @@ cycle. Matches use listing text, so missing details can lead to missed items
 or false positives. Brand, model, colour and vintage filters apply only to
 preset searches. Manually added searches still use exact word matching.
 Barbour watches require a named model in the title and jacket or coat evidence
-in the title or category. The preset skips broad wax, waxed and cropped
-searches while preserving those saved watchlist entries. Alerts require a
+in the title or category. The only Barbour models are Bedale (£45), Beaufort (£40) and Ashby (£40). Alerts require a
 Vinted condition of Very good, New without tags or New with tags and skip
 accessories and listings describing defects. These checks apply to manual
 Barbour watches too.

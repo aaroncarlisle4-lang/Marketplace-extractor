@@ -7,14 +7,14 @@ PATAGONIA = {
     'retro x': 50, 'retro pile': 40, 'synchilla': 35, 'triolet': 50,
     'gore tex': 50, 'goretex': 50, 'waterproof': 35,
 }
-BARBOUR = {
-    'spey': 50, 'transport': 50, 'bedale': 45, 'beaufort': 45,
-    'ashby': 40, 'domus': 45, 'harrington': 40, 'border': 40,
-    'northumbria': 40, 'durham': 35, 'international': 35,
-    'wax': 35, 'waxed': 35, 'cropped': 45,
-}
-BARBOUR_BROAD_QUERIES = {f'barbour {term}' for term in ('wax', 'waxed', 'cropped')}
-BARBOUR_MODELS = tuple(term for term in BARBOUR if f'barbour {term}' not in BARBOUR_BROAD_QUERIES)
+BARBOUR = {'bedale': 45, 'beaufort': 40, 'ashby': 40}
+
+
+def barbour_watch_allowed(query):
+    words = set(normalize(query).split())
+    return 'barbour' not in words or bool(words.intersection(BARBOUR))
+
+
 BARBOUR_OUTERWEAR = re.compile(r'\b(?:jackets?|coats?|parkas?|outerwear)\b')
 BARBOUR_ACCESSORIES = re.compile(
     r'\b(?:hats?|beanies?|caps?|scarfs?|scarves|gloves?|mittens?|snoods?|'
@@ -28,7 +28,7 @@ BARBOUR_DEFECT = (
     r'needs? (?:a )?rewax(?:ing)?|missing (?:zip|zipper|buttons?|studs?)'
 )
 BRANDS = {'patagonia': PATAGONIA, 'barbour': BARBOUR}
-PRIORITY = {'h2no', 'spey', 'transport', 'bedale', 'beaufort', 'retro x',
+PRIORITY = {'h2no', 'bedale', 'beaufort', 'retro x',
             'nano puff', 'triolet', 'torrentshell', 'ski jacket', 'micro puff'}
 
 
@@ -70,10 +70,8 @@ def barbour_model(listing):
                      '', details)
     if re.search(rf'\b(?:{BARBOUR_DEFECT})\b', details):
         return None
-    for model in BARBOUR_MODELS:
+    for model in BARBOUR:
         if model in title.split():
-            if model in {'international', 'harrington'} and 'wax' not in title.split():
-                continue
             return model
     return None
 
