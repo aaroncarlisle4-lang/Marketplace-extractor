@@ -322,6 +322,7 @@ def format_alert(listing: Dict[str, Any], match: Dict[str, Any]) -> str:
             f"Size: {listing.get('size') or 'unknown'}",
             f"Age: {_format_age(match['ageMinutes'])}",
             f"Score: {match['score']}",
+            *([match["estimate"]] if match.get("estimate") else []),
             listing["url"],
         ]
     )

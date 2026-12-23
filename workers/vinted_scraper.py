@@ -205,6 +205,22 @@ def _to_minor_gbp(price_text: str) -> Optional[int]:
         return None
 
 
+def is_barbour(text):
+    return bool(re.search(r"\b(?:barbour|barbor|babour)\b", text or "", re.I))
+
+
+def search_conditions(query):
+    conditions = ["new with tags", "new without tags", "very good condition"]
+    if not is_barbour(query):
+        conditions.append("good condition")
+    return conditions
+
+
+def barbour_condition_ok(value):
+    name = " ".join(str(value or "").casefold().split())
+    return name in {"6", "1", "2", "new with tags", "new without tags", "very good", "very good condition"}
+
+
 def define_criteria_query(
     order: Optional[List[str]] = None,
     catalog: Optional[List[str]] = None,
@@ -242,7 +258,7 @@ class ScrapeConfig:
     max_item_age_hours: int = 2
     max_price_gbp: float = 20.0
     catalog_only: bool = False
-    conditions: List[str] = field(default_factory=lambda: ["new with tags", "new without tags", "very good condition", "good condition"])
+    conditions: Optional[List[str]] = None  # None: whatever search_conditions allows for the query
 
 
 class VintedScraper:
@@ -353,6 +369,7 @@ class VintedScraper:
         """Upload age from the item page; also keeps its og:image in _last_page_image."""
         self.stats["listing_pages_scraped"] += 1
         self._last_page_image: Optional[str] = None
+        self._last_page_condition = None
         try:
             self.driver.get(url)
         except TimeoutException:
@@ -365,6 +382,12 @@ class VintedScraper:
         try:
             page_source = self.driver.page_source
             self._last_page_image = _og_image(page_source)
+            # Some search cards omit condition. Reuse the item page fetched for age.
+            if __package__:
+                from .vinted_draft import item_condition
+            else:
+                from vinted_draft import item_condition
+            self._last_page_condition = item_condition(page_source)
             return extract_upload_age_minutes(page_source)
         except Exception:
             return None
@@ -580,7 +603,7 @@ class VintedScraper:
             return self._run_catalog_only(config)
         criteria = define_criteria_query(
             order=[config.order],
-            condition=config.conditions,
+            condition=config.conditions or search_conditions(config.query),
         )
         listings: List[Dict] = []
         seen = set()
@@ -664,6 +687,8 @@ class VintedScraper:
                 record["publishedAt"] = datetime.fromtimestamp(
                     now_ts - age * 60, timezone.utc
                 ).isoformat()
+                if not record.get("condition"):
+                    record["condition"] = getattr(self, "_last_page_condition", None)
                 if not record.get("imageUrl"):
                     record["imageUrl"] = getattr(self, "_last_page_image", None)
                 listings.append(record)

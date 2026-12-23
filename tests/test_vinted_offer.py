@@ -35,7 +35,8 @@ def test_seller_is_the_member_on_the_item_page_who_is_not_me():
 
 def test_custom_watch_matches_ask_for_an_automatic_offer_but_misses_do_not():
     watch = {'query': 'barbour bedale', 'max_price_minor': 4000}
-    listing = {'title': 'Barbour Bedale jacket', 'priceMinor': 3500, 'currency': 'GBP', 'publishedAtMs': 990000}
+    listing = {'title': 'Barbour Bedale jacket', 'priceMinor': 3500, 'currency': 'GBP', 'publishedAtMs': 990000,
+               'condition': 'Very good'}
     assert screen_watch(listing, watch, 1000000)['autoOffer'] is True
     assert screen_watch({**listing, 'priceMinor': 4500}, watch, 1000000)['autoOffer'] is False
 

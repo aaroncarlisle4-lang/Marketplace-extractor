@@ -106,6 +106,39 @@ def test_failed_alert_is_tried_again_after_a_minute(result, monkeypatch):
     assert len(alerts) == 2
 
 
+def barbour_page(condition="Very good", description="Lovely jacket", category="Jackets", age="2 minutes ago"):
+    flight = json.dumps({"breadcrumbs": [{"title": "Men", "url": "/a"}, {"title": category, "url": "/b"}],
+                         "catalog_id": "12"}, separators=(",", ":"))
+    status = json.dumps([{"code": "status", "data": {"value": condition}}], separators=(",", ":"))
+    product = json.dumps({"@type": "Product", "name": "x", "description": description})
+    return (item_page(age) + f'<script type="application/ld+json">{product}</script>'
+            f'<script>self.__next_f.push([1,{json.dumps(flight + status)}])</script>')
+
+
+BEDALE = [{"query": "barbour bedale", "max_price_minor": 4500, "jackets": True}]
+
+
+def test_barbour_is_checked_against_the_item_page_before_alerting():
+    # The title never says "jacket"; the page's category does.
+    site = Site([(100, "Barbour Bedale", "40.0")], {100: barbour_page()})
+    scan, alerts = scanner(site)
+    scan.scan(BEDALE)
+    [alert] = alerts
+    assert (alert["condition"], alert["description"], alert["category"]) == ("Very good", "Lovely jacket", "Men Jackets")
+
+
+@pytest.mark.parametrize("page", [
+    barbour_page(condition="Good"), barbour_page(description="Small hole in the sleeve"),
+    barbour_page(description="Lovely. " * 100 + "Torn lining"),  # beyond the 500 characters stored
+    barbour_page(category="Hats"), item_page("2 minutes ago")])
+def test_barbour_failing_the_item_page_check_is_not_alerted_or_reopened(page):
+    site = Site([(100, "Barbour Bedale jacket", "40.0")], {100: page})
+    scan, alerts = scanner(site)
+    scan.scan(BEDALE)
+    scan.scan(BEDALE)
+    assert alerts == [] and len(site.item_reads()) == 1
+
+
 def test_deleted_listing_is_skipped_and_not_reopened():
     site = Site([(100, "Patagonia jacket", "20.0")], {})
     scan, alerts = scanner(site)

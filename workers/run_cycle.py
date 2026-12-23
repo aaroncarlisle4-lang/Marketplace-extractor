@@ -89,11 +89,29 @@ def main() -> int:
     require_env("SUPABASE_URL")
     require_env("SUPABASE_SERVICE_ROLE_KEY")
 
-    from vinted_watchlist import configured_state, poll_updates, watch_conditions
+    from vinted_watchlist import PollConflict, configured_state, poll_updates, watch_conditions
     client, state = configured_state()
-    if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
-        poll_updates(client, state)
-    watches = [dict(watch) for watch in state["items"]]
+    polling = os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
+
+    def poll_menu():
+        nonlocal polling
+        if polling:
+            try:
+                poll_updates(client, state)
+            except PollConflict as exc:
+                polling = False
+                print(f"::warning::{exc}. Continuing saved searches without menu polling.", flush=True)
+
+    poll_menu()
+    from jacket_search import barbour_watch_allowed
+    watches = [dict(watch) for watch in state["items"]
+               if barbour_watch_allowed(watch["query"])]
+    jackets = [w for w in watches if w.get("jackets")]
+    if jackets:
+        from jacket_search import typo_search
+        extra = typo_search(jackets)
+        if extra:
+            watches.append(extra)
     queries = [watch["query"] for watch in watches]
 
     target_terms = parse_list_env(os.getenv("VINTED_TARGET_TERMS"))
@@ -113,7 +131,7 @@ def main() -> int:
     max_item_age_hours = int(os.getenv("MAX_ITEM_AGE_HOURS", "24"))
     disable_notify = os.getenv("DISABLE_NOTIFY", "0").strip().lower() in {"1", "true", "yes", "on"}
 
-    per_query_runtime_seconds = max(30, int(max_runtime_seconds / max(1, len(queries))))
+    per_query_runtime_seconds = max(10 if jackets else 30, int(max_runtime_seconds / max(1, len(queries))))
     deduped_listings: Dict[str, Dict[str, Any]] = {}
     scrape_results_by_query: List[Dict[str, Any]] = []
 
@@ -143,13 +161,21 @@ def main() -> int:
         for listing in listings_for_query:
             key = f"{listing.get('source', 'unknown')}:{listing.get('listingId', '')}"
             previous = deduped_listings.get(key, {})
-            listing["_watches"] = previous.get("_watches", []) + [watch]
+            matched = previous.get("_watches", [])
+            if watch.get("jackets"):
+                # Check typo and broad results against the enabled, capped searches.
+                if not any(w.get("jackets") for w in matched):
+                    matched = matched + jackets
+            else:
+                matched = matched + [watch]
+            listing["_watches"] = matched
             deduped_listings[key] = listing
 
-        if os.getenv("VINTED_POLL_TELEGRAM", "1") == "1":
-            poll_updates(client, state)
+        poll_menu()
 
     listings = list(deduped_listings.values())
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        print(f"::notice::Completed {len(queries)} queries, {len(listings)} distinct listings", flush=True)
     if not listings:
         print(json.dumps({
             "scraped": 0,
@@ -173,6 +199,10 @@ def main() -> int:
         "supabase": supabase_result,
     }, indent=2))
 
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        notify = supabase_result.get("notify") or {}
+        print(f"::notice::Matched {supabase_result.get('matched', 0)}, "
+              f"sent {notify.get('sent', 0)}, failed {notify.get('failed', 0)}", flush=True)
     return finish(supabase_result)
 
 
@@ -187,6 +217,10 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            from vinted_watchlist import PollError
+            message = str(exc) if isinstance(exc, PollError) else type(exc).__name__
+            print(f"::error title=Vinted worker::{message}", flush=True)
         print(json.dumps({
             "status": "failed",
             "error": str(exc),

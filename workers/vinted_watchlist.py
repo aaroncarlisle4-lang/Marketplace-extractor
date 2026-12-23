@@ -13,6 +13,21 @@ def handle_message(state, text):
     text = text.strip()
     command = text.lower()
     items = state['items']
+    if command == '/jackets':
+        from jacket_search import preset
+        if 'before_jackets' in state:
+            return 'Jacket searches already active. Use /watchlist or /undo_jackets.'
+        state['before_jackets'] = items
+        state['items'] = preset()
+        state['pending'] = None
+        return (f"Activated {len(state['items'])} jacket searches for next cycle. "
+                "Use /watchlist to review or /undo_jackets to restore your previous list.")
+    if command == '/undo_jackets':
+        if 'before_jackets' not in state:
+            return 'No previous list to restore.'
+        state['items'] = state.pop('before_jackets')
+        state['pending'] = None
+        return 'Previous watch list restored.'
     if command in {'/start', '/help', 'cancel'}:
         state['pending'] = None
         return 'Use Add item to save a search, Watch list to review it, or Remove item to delete it.'
@@ -144,12 +159,29 @@ def screen_watch(listing, watch, now_ms):
     listing_words = set(re.findall(r'\w+', blob))
     age = _age_minutes(listing.get('publishedAtMs'), now_ms)
     price = listing.get('priceMinor')
-    match = (bool(words) and all(w in listing_words for w in words)
+    from jacket_search import BARBOUR, barbour_model, evaluate, estimate
+    from vinted_scraper import barbour_condition_ok, is_barbour
+    barbour_query = is_barbour(watch['query'])
+    # The owner chose only the Barbour rules; 'all' also turns on the Patagonia exclusions and profit estimates.
+    all_rules = os.getenv('VINTED_JACKET_RULES') == 'all'
+    use_rules = watch.get('jackets') and (barbour_query or all_rules)
+    jacket = evaluate(listing, watch) if use_rules else None
+    relevant = bool(jacket) if use_rules else bool(words) and all(w in listing_words for w in words)
+    barbour_listing = is_barbour(listing.get('brand')) or is_barbour(listing.get('title'))
+    if relevant and (barbour_query or barbour_listing):
+        relevant = barbour_condition_ok(listing.get('condition'))
+        if watch.get('jackets'):
+            relevant = relevant and barbour_query  # The preset already validates the jacket model.
+        else:
+            model = barbour_model(listing)
+            relevant = relevant and bool(model) and isinstance(price, (int, float)) and price <= BARBOUR[model] * 100
+    match = (relevant
              and listing.get('currency') == 'GBP' and isinstance(price, (int, float))
              and 0 <= price <= watch['max_price_minor'] and age < 1440)
     return {'isMatch': match, 'eligibleForNotify': match and age < 60, 'autoOffer': match and _is_barbour(watch),
             'ageMinutes': age, 'freshnessBucket': _freshness(age, 10),
-            'score': 60 if match else 0, 'reasons': [] if match else ['watch_filters_not_met']}
+            **({'estimate': estimate(jacket[0], price)} if jacket and match and all_rules else {}),
+            'score': (jacket[1] if jacket else 60) if match else 0, 'reasons': [] if match else ['watch_filters_not_met']}
 
 
 def load_state(client, defaults):
@@ -158,16 +190,39 @@ def load_state(client, defaults):
     return client.select(TABLE, {'id': 'eq.1', 'select': 'state'})[0]['state']
 
 
+class PollError(RuntimeError):
+    """Safe to show in the GitHub Actions summary without raw Telegram data."""
+
+
+class PollConflict(PollError):
+    """Another Telegram consumer owns this bot's updates."""
+
+
 def poll_updates(client, state):
     token = os.getenv('TELEGRAM_BOT_TOKEN')
     chat_id = os.getenv('TELEGRAM_CHAT_ID')
     if not token or not chat_id:
         return
     base = f'https://api.telegram.org/bot{token}/'
-    response = requests.post(base + 'getUpdates', json={'offset': state['offset'], 'timeout': 0, 'allowed_updates': ['message', 'callback_query']}, timeout=15)
-    if not response.ok or not response.json().get('ok'):
-        raise RuntimeError('Telegram watch-list polling failed; check bot token and ensure no webhook is configured')
-    for update in response.json()['result']:
+    # Telegram request URLs contain the token. Only expose fixed diagnostics.
+    try:
+        response = requests.post(base + 'getUpdates', json={
+            'offset': state['offset'], 'timeout': 0,
+            'allowed_updates': ['message', 'callback_query'],
+        }, timeout=15)
+        payload = response.json()
+    except (requests.RequestException, ValueError):
+        raise PollError('Telegram watch-list polling failed (network or invalid response)') from None
+    if not response.ok or not payload.get('ok'):
+        code = response.status_code
+        reason = {401: 'unauthorized bot token', 404: 'unknown bot endpoint',
+                  403: 'forbidden', 429: 'rate limited'}.get(code, 'request rejected')
+        if code == 409:
+            detail = str(payload.get('description', '')).lower()
+            reason = 'active webhook' if 'webhook' in detail else 'polling conflict'
+        error = PollConflict if code == 409 else PollError
+        raise error(f'Telegram watch-list polling failed (HTTP {code}, {reason})')
+    for update in payload['result']:
         callback = update.get('callback_query')
         if callback:
             print(f"callback from chat {callback.get('message', {}).get('chat', {}).get('id')}: {callback.get('data')}", flush=True)

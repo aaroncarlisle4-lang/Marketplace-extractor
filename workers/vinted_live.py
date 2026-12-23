@@ -12,9 +12,10 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from supabase_backup import normalize_listing, run_supabase, screen_listing
+from vinted_draft import item_condition, parse_item_page
 from vinted_scraper import (
     VintedScraper, _og_image, build_search_url, decode_embedded_items, define_criteria_query,
-    extract_upload_age_minutes,
+    extract_upload_age_minutes, is_barbour,
 )
 from vinted_watchlist import configured_state, screen_watch, watch_conditions
 
@@ -63,13 +64,36 @@ def read_page(driver: Any, url: str) -> Optional[str]:
     return body
 
 
-def _wanted_by(record: Dict[str, Any], watches: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _worth_opening(listing: Dict[str, Any], watch: Dict[str, Any]) -> bool:
+    """Barbour rules need the item page (condition, description, category), so only title and price count here."""
+    named = f"{listing['title']} {listing.get('brand') or ''}".casefold()
+    return all(word in named for word in watch["query"].casefold().split()) and (
+        listing.get("priceMinor") or 0) <= watch["max_price_minor"]
+
+
+def _wanted_by(record: Dict[str, Any], watches: List[Dict[str, Any]], opened: bool = False) -> List[Dict[str, Any]]:
     listing = normalize_listing(record)
     if listing is None:
         return []
+    listing["description"] = record.get("description")  # in full: normalising cuts it at 500 characters
     now_ms = int(time.time() * 1000)
-    return [w for w in watches
-            if (screen_listing(listing, now_ms) if w.get("legacy") else screen_watch(listing, w, now_ms))["isMatch"]]
+
+    def wants(watch: Dict[str, Any]) -> bool:
+        if is_barbour(watch["query"]) and not opened:
+            return _worth_opening(listing, watch)
+        screen = screen_listing(listing, now_ms) if watch.get("legacy") else screen_watch(listing, watch, now_ms)
+        return screen["isMatch"]
+
+    return [w for w in watches if wants(w)]
+
+
+def _page_details(html: str) -> Dict[str, Any]:
+    try:
+        item = parse_item_page(html)
+    except ValueError:
+        return {}  # unconfirmed, so the Barbour rules reject it
+    return {"condition": item_condition(html), "description": item["description"],
+            "category": " ".join(filter(None, item["category_path"])) or "clothes"}
 
 
 class LiveScan:
@@ -112,6 +136,13 @@ class LiveScan:
             if age >= ALERT_WINDOW_MINUTES:
                 self.stale_id = int(listing_id)
                 return
+            if any(is_barbour(w["query"]) for w in wanted_by):
+                record = {**record, "condition": None, **_page_details(html)}
+                wanted_by = _wanted_by(record, wanted_by, opened=True)
+                if not wanted_by:
+                    print(f"live: {listing_id} fails the Barbour rules (condition {record['condition']})", flush=True)
+                    self.skip_until[listing_id] = float("inf")
+                    continue
             published = datetime.fromtimestamp(time.time() - age * 60, timezone.utc).isoformat()
             result = self.alert([{**record, "publishedAt": published, "_watches": wanted_by,
                                   "imageUrl": record.get("imageUrl") or _og_image(html)}])

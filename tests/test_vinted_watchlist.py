@@ -205,3 +205,18 @@ def test_resell_button_makes_an_ebay_draft_linked_to_the_vinted_original():
         "title": "Jacket", "photos": 3, "of_photos": 3, "price": "46.00", "edit_url": "https://ebay/x"})
     assert asked == ["https://www.vinted.co.uk/items/123"]
     assert "Jacket" in reply and "https://ebay/x" in reply and "Vinted original" in reply
+
+
+class PollDiagnosticTests(unittest.TestCase):
+    def test_poll_errors_do_not_leak_response_details(self):
+        from unittest.mock import Mock, patch
+        from vinted_watchlist import poll_updates
+        for code, detail, reason in [(401, '', 'unauthorized'), (409, 'webhook', 'active webhook'),
+                                     (409, 'other getUpdates', 'polling conflict')]:
+            response = Mock(ok=False, status_code=code)
+            response.json.return_value = {'description': detail + ' sensitive'}
+            with patch.dict('os.environ', {'TELEGRAM_BOT_TOKEN': 'sensitive', 'TELEGRAM_CHAT_ID': '1'}), \
+                    patch('vinted_watchlist.requests.post', return_value=response), \
+                    self.assertRaisesRegex(RuntimeError, reason) as error:
+                poll_updates(Mock(), {'offset': 0})
+            self.assertNotIn('sensitive', str(error.exception))
