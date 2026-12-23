@@ -58,7 +58,7 @@ def handle_message(state, text):
             return 'Enter a valid price in GBP with up to two decimal places, or Cancel.'
         items.append({'query': pending['query'], 'max_price_minor': int(price * 100)})
         state['pending'] = None
-        return f"Added {pending['query']} to your watch list. It will be searched next cycle."
+        return f"Added {pending['query']} to your watch list. It is being searched now."
     if pending == 'remove':
         if not text.isdigit() or not 1 <= int(text) <= len(items):
             return 'Send a number from the watch list, or Cancel.'
@@ -68,9 +68,23 @@ def handle_message(state, text):
     return 'Use Add item, Watch list or Remove item.'
 
 
-def handle_callback(data, make_draft):
-    if not isinstance(data, str) or not re.fullmatch(r'draft:\d+', data):
+def handle_callback(data, make_draft, make_ebay_draft=None, make_resell=None):
+    if not isinstance(data, str) or not re.fullmatch(r'(draft|ebay|resell):\d+', data):
         return None
+    kind, item_id = data.split(':', 1)
+    if kind in ('ebay', 'resell'):
+        try:
+            r = (make_resell if kind == 'resell' else make_ebay_draft)(f"https://www.vinted.co.uk/items/{item_id}")
+        except Exception as err:  # noqa: BLE001
+            return f"eBay draft failed: {str(err)[:200]}"
+        return '\n'.join([f"eBay draft saved: {r['title']}", f"{r['photos']} of {r['of_photos']} photos copied",
+                          f"Price £{r['price']} (Vinted + 15%)" if r.get('price') else 'Please set a price',
+                          *([] if r.get('description_set', True) else ['Please add the description']),
+                          *([f"Filled in: {', '.join(f'{k} {v}' for k, v in r['guessed'].items())} (check them)"] if r.get('guessed') else []),
+                          *([f"Please set: {', '.join(r['missing'])}"] if r.get('missing') else []),
+                          'Check postage, then List it:', r['edit_url'],
+                          'Watching the Vinted original: if it sells or goes, the eBay listing is ended; if eBay sells first, you get a link to buy it.',
+                          'Keep the title as it is: the sale watch finds the listing by it.'])
     try:
         r = make_draft(f"https://www.vinted.co.uk/items/{data.split(':', 1)[1]}")
     except Exception as err:  # noqa: BLE001
@@ -80,27 +94,62 @@ def handle_callback(data, make_draft):
                       *([f"Please set: {', '.join(todo)}"] if todo else []), 'Set your price, then Upload:', r['edit_url']])
 
 
-def request_draft(url):
-    response = requests.post('http://127.0.0.1:7070/draft', json={'url': url}, timeout=240)
+def request_draft(url, path='/draft'):
+    response = requests.post(f'http://127.0.0.1:7070{path}', json={'url': url}, timeout=600)
     body = response.json()
     if not response.ok:
         raise RuntimeError(body.get('error') or f'seller service {response.status_code}')
     return body
 
 
+def offer_reply(result):
+    if result.get('skipped'):
+        return f"No offer sent: {result['skipped']}."
+    return f"💸 Offered £{result['offered']} (asking £{result['asking']}, 15% off). {result['left']} offers left today."
+
+
+def auto_offer(listing_url):
+    try:
+        return offer_reply(request_draft(listing_url, '/offer'))
+    except Exception as err:  # noqa: BLE001 - the alert is already out; just say the offer failed
+        return f'Offer failed: {str(err)[:200]}'
+
+
+_drafting = set()
+
+
 def _draft_in_background(base, chat_id, data):
     import threading
+
+    if data in _drafting:
+        return None  # a repeat tap would queue a duplicate draft behind the first
+    _drafting.add(data)
 
     def work():
         try:
             print(f'draft button: {data}', flush=True)
-            reply = handle_callback(data, request_draft)
+            reply = handle_callback(data, request_draft, lambda url: request_draft(url, '/ebay-draft'),
+                                   lambda url: request_draft(url, '/resell-draft'))
             if reply:
                 sent = requests.post(base + 'sendMessage', json={'chat_id': chat_id, 'text': reply}, timeout=15)
                 print(f'draft reply sent: {sent.status_code}', flush=True)
         except Exception as err:  # noqa: BLE001
             print(f'draft button failed: {err!r}', flush=True)
-    threading.Thread(target=work, daemon=True).start()
+        finally:
+            _drafting.discard(data)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
+
+
+def _is_barbour(watch):
+    return 'barbour' in watch['query'].casefold()
+
+
+def watch_conditions(watch):
+    if not _is_barbour(watch):
+        return ['new with tags', 'new without tags', 'very good condition', 'good condition']
+    return ['new with tags', 'new without tags', 'very good condition']
 
 
 def screen_watch(listing, watch, now_ms):
@@ -111,10 +160,13 @@ def screen_watch(listing, watch, now_ms):
     age = _age_minutes(listing.get('publishedAtMs'), now_ms)
     price = listing.get('priceMinor')
     from jacket_search import BARBOUR, barbour_model, evaluate, estimate
-    jacket = evaluate(listing, watch) if watch.get('jackets') else None
-    relevant = bool(jacket) if watch.get('jackets') else bool(words) and all(w in listing_words for w in words)
     from vinted_scraper import barbour_condition_ok, is_barbour
     barbour_query = is_barbour(watch['query'])
+    # The owner chose only the Barbour rules; 'all' also turns on the Patagonia exclusions and profit estimates.
+    all_rules = os.getenv('VINTED_JACKET_RULES') == 'all'
+    use_rules = watch.get('jackets') and (barbour_query or all_rules)
+    jacket = evaluate(listing, watch) if use_rules else None
+    relevant = bool(jacket) if use_rules else bool(words) and all(w in listing_words for w in words)
     barbour_listing = is_barbour(listing.get('brand')) or is_barbour(listing.get('title'))
     if relevant and (barbour_query or barbour_listing):
         relevant = barbour_condition_ok(listing.get('condition'))
@@ -126,9 +178,9 @@ def screen_watch(listing, watch, now_ms):
     match = (relevant
              and listing.get('currency') == 'GBP' and isinstance(price, (int, float))
              and 0 <= price <= watch['max_price_minor'] and age < 1440)
-    return {'isMatch': match, 'eligibleForNotify': match and age < 60,
+    return {'isMatch': match, 'eligibleForNotify': match and age < 60, 'autoOffer': match and _is_barbour(watch),
             'ageMinutes': age, 'freshnessBucket': _freshness(age, 10),
-            **({'estimate': estimate(jacket[0], price)} if jacket and match else {}),
+            **({'estimate': estimate(jacket[0], price)} if jacket and match and all_rules else {}),
             'score': (jacket[1] if jacket else 60) if match else 0, 'reasons': [] if match else ['watch_filters_not_met']}
 
 

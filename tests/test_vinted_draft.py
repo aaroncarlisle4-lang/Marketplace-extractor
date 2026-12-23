@@ -27,12 +27,17 @@ def item_page(**overrides):
         {"code": "status", "data": {"id": 50, "title": "Condition", "value": "Very good"}, "type": "faq"},
         {"code": "color", "data": {"title": "Colour", "value": "Grey, Mint"}, "type": "text"},
     ])
+    sold = overrides.get("sold", False)
     ld = {"@type": "Product", "name": overrides.get("title", "Patagonia Retro X Vest"),
           "description": overrides.get("description", "Very nice\nSize: L")}
-    data = flight({"breadcrumbs": {"catalog_id": overrides.get("catalog_id", "2553"), "item_id": "11"},
-                   "gallery": {"item_id": "11", "photos": photos},
+    path = [{"title": t, "url": "/catalog/1"} for t in overrides.get("category_path", ["Men", "Clothing", "Jackets"])]
+    data = flight({"breadcrumbs": {"breadcrumbs": path, "catalog_id": overrides.get("catalog_id", "2553"), "item_id": "11"},
+                   "gallery": {"item_id": "11", "is_closed": sold, "photos": photos},
+                   **({"details": {"description": ld["description"]}} if sold else {}),
                    "attributes": attributes,
                    "make_offer": {"price": {"amount": "45", "currency_code": "GBP"}}})
+    if sold:
+        return f'<title>{ld["name"]} | Vinted</title><script>self.__next_f.push([1,"{data}"])</script>'
     return (f'<script type="application/ld+json">{json.dumps(ld)}</script>'
             f'<script>self.__next_f.push([1,"{data}"])</script>')
 
@@ -52,11 +57,17 @@ class TestParseItemPage:
             "photo_urls": ["https://images1.vinted.net/t/p1/f800/a.webp",
                            "https://images1.vinted.net/t/p2/f800/b.webp"],
             "price": "45",
+            "category_path": ["Men", "Clothing", "Jackets"],
         }
 
     def test_missing_optional_details_are_none(self):
         item = parse_item_page(item_page(attributes=[]))
         assert (item["brand_id"], item["size"], item["condition"], item["colours"]) == (None, None, None, [])
+
+    def test_sold_item_without_product_block_still_parses(self):
+        item = parse_item_page(item_page(sold=True))
+        assert (item["title"], item["description"], item["catalog_id"]) == (
+            "Patagonia Retro X Vest", "Very nice\nSize: L", 2553)
 
     def test_page_without_item_data_is_rejected(self):
         try:

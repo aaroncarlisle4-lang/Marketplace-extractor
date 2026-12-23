@@ -89,7 +89,7 @@ def main() -> int:
     require_env("SUPABASE_URL")
     require_env("SUPABASE_SERVICE_ROLE_KEY")
 
-    from vinted_watchlist import PollConflict, configured_state, poll_updates
+    from vinted_watchlist import PollConflict, configured_state, poll_updates, watch_conditions
     client, state = configured_state()
     polling = os.getenv("VINTED_POLL_TELEGRAM", "1") == "1"
 
@@ -148,6 +148,7 @@ def main() -> int:
             strict_target_only=strict_target_only if watch.get("legacy") else False,
             target_terms=target_terms,
             max_price_gbp=current_max_price,
+            conditions=watch_conditions(watch),
         )
         listings_for_query: List[Dict[str, Any]] = drop_none_values(scrape_result["listings"])
         scrape_results_by_query.append(

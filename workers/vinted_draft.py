@@ -44,6 +44,11 @@ def parse_item_page(html: str) -> Dict[str, Any]:
     product = next((p for p in (json.loads(m) for m in _LD.findall(html)) if p.get("@type") == "Product"), None)
     text = _flight_text(html)
     catalog = re.search(r'"catalog_id":"(\d+)"', text)
+    if not product:
+        # Sold items have no Product block; the tab title and flight data still hold the details.
+        title = re.search(r"<title>(.*?) \| Vinted</title>", html, re.S)
+        description = next((d for d in _objects_at(text, '"description":', len('"description":')) if isinstance(d, str)), None)
+        product = {"name": title.group(1).strip(), "description": description} if title else None
     if not product or not catalog:
         raise ValueError("page has no Vinted item data")
     attributes = {a["code"]: a.get("data") or {} for a in _objects_at(text, '{"code":"', 0) if isinstance(a, dict) and "code" in a}
@@ -62,6 +67,8 @@ def parse_item_page(html: str) -> Dict[str, Any]:
         "colours": [c.strip() for c in colours.split(",")] if colours else [],
         "photo_urls": [u for u in map(_photo_url, photos) if u],
         "price": price.group(1) if price else None,
+        "category_path": next(([c.get("title") for c in b] for b in _objects_at(text, '"breadcrumbs":[', len('"breadcrumbs":'))
+                              if b and isinstance(b[0], dict) and "title" in b[0]), []),
     }
 
 

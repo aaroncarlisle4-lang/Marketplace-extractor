@@ -8,6 +8,19 @@ from supabase_backup import format_alert
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def all_jacket_rules(monkeypatch):
+    monkeypatch.setenv('VINTED_JACKET_RULES', 'all')
+
+
+def test_only_barbour_rules_apply_unless_all_are_switched_on(monkeypatch):
+    monkeypatch.delenv('VINTED_JACKET_RULES')
+    assert 'Est. profit' not in next(results('Patagonia down sweater jacket'))
+    assert 'Est. profit' not in next(results('Barbour Bedale wax jacket'))
+    assert not list(results('Barbour Bedale wax jacket', condition='Good'))
+    assert not list(results('Barbour vintage Bedale jacket'))
+
+
 def results(title, price=3000, **fields):
     fields.setdefault('condition', 'Very good')
     listing = dict(title=title, priceMinor=price, currency='GBP', publishedAtMs=990000,
