@@ -552,6 +552,14 @@ def _claim(client: SupabaseClient, key: str, listing: Dict[str, Any], now_iso: s
     return False
 
 
+def _offer_and_report(token: str, chat_id: str, url: str) -> None:
+    from vinted_watchlist import auto_offer
+    try:
+        _telegram(token, "sendMessage", json={"chat_id": chat_id, "text": auto_offer(url)})
+    except Exception as err:  # noqa: BLE001 - the alert itself went out; never resend it over this
+        print(f"offer report failed for {url}: {err}", file=sys.stderr)
+
+
 def _send_alerts(
     client: SupabaseClient,
     eligible: List[Tuple[Dict[str, Any], Dict[str, Any]]],
@@ -574,6 +582,8 @@ def _send_alerts(
                 without_image += 1
             values: Dict[str, Any] = {"sent_at": now_iso}
             sent += 1
+            if match.get("autoOffer") and os.getenv("VINTED_AUTO_OFFER") == "1":
+                _offer_and_report(token, chat_id, listing["url"])
         except Exception as err:  # noqa: BLE001
             values = {"status": "failed", "last_error": str(err)[:1000]}
             failed += 1

@@ -242,6 +242,7 @@ class ScrapeConfig:
     max_item_age_hours: int = 2
     max_price_gbp: float = 20.0
     catalog_only: bool = False
+    conditions: List[str] = field(default_factory=lambda: ["new with tags", "new without tags", "very good condition", "good condition"])
 
 
 class VintedScraper:
@@ -579,7 +580,7 @@ class VintedScraper:
             return self._run_catalog_only(config)
         criteria = define_criteria_query(
             order=[config.order],
-            condition=["new with tags", "new without tags", "very good condition", "good condition"],
+            condition=config.conditions,
         )
         listings: List[Dict] = []
         seen = set()
@@ -727,6 +728,7 @@ def scrape_vinted_listings_with_stats(
     target_terms: Optional[List[str]] = None,
     max_price_gbp: float = 20.0,
     catalog_only: bool = False,
+    conditions: Optional[List[str]] = None,
 ) -> Dict:
     scraper = VintedScraper(page_load_timeout_seconds=page_load_timeout_seconds)
     try:
@@ -740,6 +742,7 @@ def scrape_vinted_listings_with_stats(
             max_item_age_hours=max_item_age_hours,
             max_price_gbp=max_price_gbp,
             catalog_only=catalog_only,
+            **({"conditions": conditions} if conditions else {}),
         )
         listings = scraper.run(config)
         return {"listings": listings, "stats": scraper.stats}

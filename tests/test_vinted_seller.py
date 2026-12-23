@@ -104,3 +104,4 @@ def test_a_model_that_stalls_past_its_time_limit_is_skipped(monkeypatch):
     started = t.monotonic()
     assert _complete("p", post=post, limit=0.2) == "fast text"
     assert t.monotonic() - started < 1.5
+

@@ -87,6 +87,19 @@ def request_draft(url, path='/draft'):
     return body
 
 
+def offer_reply(result):
+    if result.get('skipped'):
+        return f"No offer sent: {result['skipped']}."
+    return f"💸 Offered £{result['offered']} (asking £{result['asking']}, 15% off). {result['left']} offers left today."
+
+
+def auto_offer(listing_url):
+    try:
+        return offer_reply(request_draft(listing_url, '/offer'))
+    except Exception as err:  # noqa: BLE001 - the alert is already out; just say the offer failed
+        return f'Offer failed: {str(err)[:200]}'
+
+
 _drafting = set()
 
 
@@ -114,6 +127,16 @@ def _draft_in_background(base, chat_id, data):
     return thread
 
 
+def _is_barbour(watch):
+    return 'barbour' in watch['query'].casefold()
+
+
+def watch_conditions(watch):
+    if not _is_barbour(watch):
+        return ['new with tags', 'new without tags', 'very good condition', 'good condition']
+    return ['new with tags', 'new without tags', 'very good condition']
+
+
 def screen_watch(listing, watch, now_ms):
     from supabase_backup import _age_minutes, _freshness
     blob = ' '.join(str(listing.get(k) or '') for k in ['title', 'brand', 'description']).casefold()
@@ -124,7 +147,7 @@ def screen_watch(listing, watch, now_ms):
     match = (bool(words) and all(w in listing_words for w in words)
              and listing.get('currency') == 'GBP' and isinstance(price, (int, float))
              and 0 <= price <= watch['max_price_minor'] and age < 1440)
-    return {'isMatch': match, 'eligibleForNotify': match and age < 60,
+    return {'isMatch': match, 'eligibleForNotify': match and age < 60, 'autoOffer': match and _is_barbour(watch),
             'ageMinutes': age, 'freshnessBucket': _freshness(age, 10),
             'score': 60 if match else 0, 'reasons': [] if match else ['watch_filters_not_met']}
 

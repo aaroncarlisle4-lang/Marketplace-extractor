@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'workers'))
-from vinted_watchlist import handle_callback, handle_message, screen_watch
+from vinted_watchlist import handle_callback, handle_message, screen_watch, watch_conditions
 
 
 class WatchlistTests(unittest.TestCase):
@@ -43,6 +43,16 @@ class WatchlistTests(unittest.TestCase):
         self.assertTrue(screen_watch(listing, watch, 1000000)['eligibleForNotify'])
         for changes in [{'title': 'Nike trainers'}, {'priceMinor': 4500}, {'currency': 'EUR'}, {'publishedAtMs': 0}]:
             self.assertFalse(screen_watch({**listing, **changes}, watch, 4000000)['eligibleForNotify'])
+
+    def test_custom_watches_search_only_new_or_very_good_condition(self):
+        self.assertEqual(watch_conditions({'query': 'barbour bedale', 'max_price_minor': 4000}),
+                         ['new with tags', 'new without tags', 'very good condition'])
+
+    def test_non_barbour_custom_watches_still_allow_good_condition(self):
+        self.assertIn('good condition', watch_conditions({'query': 'Patagonia jacket', 'max_price_minor': 5000}))
+
+    def test_legacy_watches_still_allow_good_condition(self):
+        self.assertIn('good condition', watch_conditions({'query': 'patagonia r1', 'max_price_minor': 2000, 'legacy': True}))
 
 
 if __name__ == '__main__':

@@ -195,6 +195,58 @@ def create_draft(listing_url: str) -> dict:
 _ebay_lock = threading.Lock()
 
 
+OFFER_LOG = "/data/offers.json"
+
+
+def _submit_offer(driver, item_id, seller, price):
+    """Use Vinted's own offer box: its code opens the conversation and sends the offer (direct API calls are refused)."""
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.common.keys import Keys
+    from selenium.webdriver.support import expected_conditions as EC
+    from selenium.webdriver.support.ui import WebDriverWait
+
+    driver.get(f"https://www.vinted.co.uk/inbox/want_it?receiver_id={seller}&item_id={item_id}&offer_request=true")
+    field = WebDriverWait(driver, 30).until(
+        EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="offer-price-field--input"]')))
+    for reject in driver.find_elements(By.ID, "onetrust-reject-all-handler"):
+        if reject.is_displayed():
+            reject.click()
+    field.click()
+    field.send_keys(Keys.CONTROL, "a")
+    field.send_keys(Keys.BACKSPACE, price)
+    _pause(0.5, 1.2)
+    driver.find_element(By.CSS_SELECTOR, '[data-testid="offer-submit-button"]').click()
+    WebDriverWait(driver, 20).until(
+        EC.invisibility_of_element_located((By.CSS_SELECTOR, '[data-testid="offer-price-field--input"]')))
+
+
+def make_offer(listing_url: str) -> dict:
+    """Automatic offer from a watch-list alert: 15% under asking, max 5 a day (vinted_offer)."""
+    from vinted_offer import send_offer
+
+    item_id = re.match(r"^https://www\.vinted\.co\.uk/items/(\d+)", listing_url)
+    if not item_id:
+        raise ValueError("not a Vinted UK item link")
+    with _lock:
+        driver = _driver()
+        driver.switch_to.window(driver.window_handles[0])
+        driver.get(listing_url)
+        _pause(3, 5)
+        html = driver.page_source
+        asking = parse_item_page(html)["price"]
+        if not asking:
+            raise RuntimeError("no price on the item page")
+        me = _call(driver, "GET", f"{API}/users/current")["user"]["id"]
+        log = json.load(open(OFFER_LOG)) if os.path.exists(OFFER_LOG) else {}
+        log, result = send_offer(item_id=item_id.group(1), asking=asking, html=html, me=me, log=log,
+                                 today=time.strftime("%Y-%m-%d"),
+                                 submit=lambda seller, price: _submit_offer(driver, item_id.group(1), seller, price))
+        with open(OFFER_LOG, "w") as f:
+            json.dump(log, f)
+        print(f"offer {item_id.group(1)}: {result}", flush=True)
+        return result
+
+
 def _photo_file(image_url: str) -> str:
     """Vinted's own file, unchanged: no quality loss, and smaller than a re-encoded JPEG (eBay uploads crawl over the phone)."""
     import tempfile
@@ -381,13 +433,15 @@ def _remember_pair(path, listing_url, result):
 
 class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        make = {"/draft": create_draft, "/ebay-draft": create_ebay_draft, "/resell-draft": create_ebay_draft}.get(self.path)
+        make = {"/draft": create_draft, "/ebay-draft": create_ebay_draft, "/resell-draft": create_ebay_draft,
+                "/offer": make_offer}.get(self.path)
         if not make:
             return self.send_error(404)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
             result, code = make(body["url"]), 200
-            _remember_pair(self.path, body["url"], result)
+            if self.path != "/offer":
+                _remember_pair(self.path, body["url"], result)
         except Exception as err:  # noqa: BLE001
             print(f"{self.path} failed: {err!r}", flush=True)
             result, code = {"error": str(err)[:300]}, 500
