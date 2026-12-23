@@ -30,7 +30,3 @@ services:
         value: "24"
       - key: DISABLE_NOTIFY
         value: "0"
-
-      # Scheduler interval
-      - key: VINTED_INTERVAL_MINUTES
-        value: "10"

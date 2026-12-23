@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -583,7 +584,8 @@ def _send_alerts(
             values: Dict[str, Any] = {"sent_at": now_iso}
             sent += 1
             if match.get("autoOffer") and os.getenv("VINTED_AUTO_OFFER") == "1":
-                _offer_and_report(token, chat_id, listing["url"])
+                # An offer takes up to a minute: never hold up the next alert for it.
+                threading.Thread(target=_offer_and_report, args=(token, chat_id, listing["url"])).start()
         except Exception as err:  # noqa: BLE001
             values = {"status": "failed", "last_error": str(err)[:1000]}
             failed += 1

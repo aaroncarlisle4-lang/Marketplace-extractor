@@ -1,11 +1,13 @@
 import hmac
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -31,41 +33,55 @@ _last_run = {
 _SUBPROCESS_TIMEOUT = int(os.getenv("SUBPROCESS_TIMEOUT_SECONDS", "150"))
 
 
-def run_vinted_cycle():
+def run_vinted_live() -> bool:
+    """Run the live watcher until it ends; True when it ended normally."""
     if not _scraper_lock.acquire(blocking=False):
-        logger.info("Skipping Vinted cycle — another scraper is already running")
-        return
+        logger.info("Skipping Vinted watcher — another scraper is already running")
+        return False
     proc = None
     try:
-        logger.info("Starting Vinted cycle (subprocess, timeout=%ds)", _SUBPROCESS_TIMEOUT)
+        logger.info("Starting Vinted live watcher (subprocess, timeout=%ds)", _SUBPROCESS_TIMEOUT)
         proc = subprocess.Popen(
-            [sys.executable, "/app/run_cycle.py"],
-            stdout=subprocess.PIPE,
+            [sys.executable, "/app/vinted_live.py"],
             stderr=subprocess.PIPE,
-            env={**os.environ, "VINTED_POLL_TELEGRAM": "0"},
+            start_new_session=True,
         )
-        stdout, stderr = proc.communicate(timeout=_SUBPROCESS_TIMEOUT)
+        _, stderr = proc.communicate(timeout=_SUBPROCESS_TIMEOUT)
         if proc.returncode == 0:
             _last_run["vinted"] = datetime.now(timezone.utc).isoformat()
             _last_run["vinted_error"] = None
-            logger.info("Vinted cycle completed")
-            if stdout:
-                logger.info("Output: %s", stdout.decode(errors="replace")[-1000:])
+            logger.info("Vinted live watcher ended, restarting")
+            return True
         else:
             error = stderr.decode(errors="replace")[-500:] if stderr else f"exit {proc.returncode}"
             _last_run["vinted_error"] = error
-            logger.error("Vinted cycle failed (exit %d): %s", proc.returncode, error)
+            logger.error("Vinted live watcher failed (exit %d): %s", proc.returncode, error)
     except subprocess.TimeoutExpired:
-        logger.warning("Vinted cycle timed out after %ds — killing Chrome", _SUBPROCESS_TIMEOUT)
+        logger.warning("Vinted live watcher timed out after %ds — killing Chrome", _SUBPROCESS_TIMEOUT)
         if proc:
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)  # Chrome too, not just Python
             proc.communicate()
         _last_run["vinted_error"] = f"timeout after {_SUBPROCESS_TIMEOUT}s"
     except Exception as e:
         _last_run["vinted_error"] = str(e)
-        logger.exception("Vinted cycle error: %s", e)
+        logger.exception("Vinted live watcher error: %s", e)
     finally:
         _scraper_lock.release()
+    return False
+
+
+def retry_wait(failures: int) -> int:
+    return min(600, 30 * 2 ** (failures - 1)) if failures else 1
+
+
+def watch_forever():
+    failures = 0
+    while True:
+        started = time.monotonic()
+        ok = run_vinted_live()
+        ran_well = ok or time.monotonic() - started > 300
+        failures = 0 if ok else 1 if ran_well else failures + 1
+        time.sleep(retry_wait(failures))
 
 
 @asynccontextmanager
@@ -74,19 +90,12 @@ async def lifespan(app: FastAPI):
         logger.info("Search-only mode: personal Vinted jobs are off")
         yield
         return
-    interval = int(os.getenv("VINTED_INTERVAL_MINUTES", "10"))
     scheduler = BackgroundScheduler()
-    scheduler.add_job(
-        run_vinted_cycle,
-        "interval",
-        minutes=interval,
-        id="vinted",
-        next_run_time=datetime.now(timezone.utc) + timedelta(seconds=30),
-    )
+    threading.Thread(target=watch_forever, name="vinted-live", daemon=True).start()
     from vinted_watchlist import poll_configured
     scheduler.add_job(poll_configured, "interval", seconds=5, id="vinted-menu", max_instances=1)
     scheduler.start()
-    logger.info("Scheduler started: Vinted every %d minutes", interval)
+    logger.info("Vinted live watcher and Telegram menu started")
     yield
     scheduler.shutdown()
 

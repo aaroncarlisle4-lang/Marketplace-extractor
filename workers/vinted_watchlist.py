@@ -43,7 +43,7 @@ def handle_message(state, text):
             return 'Enter a valid price in GBP with up to two decimal places, or Cancel.'
         items.append({'query': pending['query'], 'max_price_minor': int(price * 100)})
         state['pending'] = None
-        return f"Added {pending['query']} to your watch list. It will be searched next cycle."
+        return f"Added {pending['query']} to your watch list. It is being searched now."
     if pending == 'remove':
         if not text.isdigit() or not 1 <= int(text) <= len(items):
             return 'Send a number from the watch list, or Cancel.'
