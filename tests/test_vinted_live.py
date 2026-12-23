@@ -160,3 +160,20 @@ def test_retry_wait_grows_after_quick_failures_and_resets_after_a_long_run():
     from server import retry_wait
     assert retry_wait(failures=0) == 1
     assert [retry_wait(failures=n) for n in (1, 2, 3, 9)] == [30, 60, 120, 600]
+
+
+def test_page_is_reloaded_before_every_scan_so_chrome_memory_stays_flat(monkeypatch):
+    now, steps = [0.0], []
+    monkeypatch.setattr(vinted_live.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(vinted_live.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+    class Driver:
+        def get(self, url):
+            steps.append(url)
+
+    class Live:
+        def scan(self, watches):
+            steps.append(watches)
+
+    vinted_live.keep_scanning(Driver(), Live(), lambda: ["w"], ends=30)
+    assert steps == ["https://www.vinted.co.uk/robots.txt", ["w"]] * 2

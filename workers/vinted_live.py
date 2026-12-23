@@ -125,6 +125,16 @@ class LiveScan:
 _PARSER = VintedScraper.__new__(VintedScraper)  # record parsing only, no Chrome
 
 
+def keep_scanning(driver: Any, live: LiveScan, watches: Callable[[], List[Dict[str, Any]]], ends: float) -> None:
+    while time.monotonic() < ends:
+        started = time.monotonic()
+        # A light page on the same site. Chrome keeps every page read (4 MB each) until
+        # it is reloaded, and the tab crashes after about 70.
+        driver.get(f"{SITE}/robots.txt")
+        live.scan(watches())
+        time.sleep(max(1, SCAN_SECONDS - (time.monotonic() - started)))
+
+
 def main() -> int:
     ends = time.monotonic() + max(60, int(os.getenv("SUBPROCESS_TIMEOUT_SECONDS", "150")) - 120)
     disable_notify = os.getenv("DISABLE_NOTIFY", "0").strip().lower() in {"1", "true", "yes", "on"}
@@ -133,13 +143,9 @@ def main() -> int:
         driver = scraper.driver
         driver.set_script_timeout(20)
         scraper._extract_embedded_items(f"{SITE}/catalog")  # picks up Vinted's visitor cookies
-        driver.get(f"{SITE}/robots.txt")  # same site, but nothing running in the background
         live = LiveScan(lambda url: read_page(driver, url),
                         lambda listings: run_supabase("vinted", listings, disable_notify=disable_notify))
-        while time.monotonic() < ends:
-            started = time.monotonic()
-            live.scan(configured_state()[1]["items"])
-            time.sleep(max(1, SCAN_SECONDS - (time.monotonic() - started)))
+        keep_scanning(driver, live, lambda: configured_state()[1]["items"], ends)
     finally:
         scraper.close()
     return 0
